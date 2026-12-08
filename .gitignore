@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ROS 2 / colcon
+build/
+install/
+log/
+
+# Training outputs
+runs/
+outputs/
+wandb/
+checkpoints/
+*.ckpt
+
+# Device-specific TensorRT engines (rebuild on each Jetson)
+*.engine
+*.onnx
+
+# Datasets
+datasets/
+data/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+*Zone.Identifier
