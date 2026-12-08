@@ -6,6 +6,7 @@ Files imported from earlier projects, copied unchanged except where noted.
 |---|---|
 | [aykumar21/Drone_LLM](https://github.com/aykumar21/Drone_LLM) (SAR Drone) | `0b3bea5` |
 | [aykumar21/EdgeAI_Project](https://github.com/aykumar21/EdgeAI_Project) (TEEP) | `f1a0320` |
+| [aykumar21/drone_competition](https://github.com/aykumar21/drone_competition/tree/main/UavTargetLocator-main/UavTargetLocator-main) (UavTargetLocator) | `a3db444` |
 
 ## From Drone_LLM
 
@@ -30,8 +31,18 @@ Not imported: the LLM gateway, FastAPI dashboard, flood segmentation models and 
 
 Not imported: flood U-Net/DeepLabv3+ training, Gazebo Classic flood world, and Jetson Nano logs.
 
+## From UavTargetLocator
+
+| Here | Original |
+|---|---|
+| `perception/geolocate/{__init__,locator,models}.py` | `src/uav_target_locator/geolocate/` (unchanged) |
+
+Bounding-box foot point → undistorted ray → gimbal/heading rotation → flat-ground intersection → WGS84, plus a quadrature error-radius model (proposal §5.5).
+
 ## Known adaptations still needed
 
 - `mqtt_to_px4.py` hard-codes the MQTT broker IP (`172.20.10.2`) and a single vehicle. It needs per-UAV namespaces for multi-vehicle SITL.
 - The GeoTask path uses MAVROS mission upload. Layer B targets PX4 Offboard over uXRCE-DDS.
 - The TEEP ROS 2 nodes were written for Gazebo Classic. Topic names must be checked against Gazebo Harmonic.
+- `LocatorConfig` defaults (`min_operating_altitude_m=60`, `max_operating_altitude_m=120`) are set for the competition. CEPS L1 looks at ~20 m will be flagged `altitude_out_of_range` until a CEPS config lowers them.
+- `BoundingBox.class_name` defaults to `car`; set `person`/`vehicle` for CEPS targets.
