@@ -75,6 +75,18 @@ class CEPSConfig:
     blur_scale_px: float = 2.0          # TBD: P_d drops by 1/e per this many px of blur
     l0_false_alarm: float = 2e-4        # TBD: P(false L0 alarm) per covered cell per step
 
+    # --- energy (Zeng 2019 rotary-wing model; see docs/design_notes/energy.md)
+    cruise_speed_mps: float = 10.0      # near the minimum-power speed of the model (~10-11 m/s)
+    climb_speed_mps: float = 3.0        # TBD(Phase 1, Gazebo): vertical speed
+    compute_l0_w: float = 10.0          # TBD: Jetson running L0 (proposal: 7-25 W envelope)
+    compute_l1_w: float = 20.0          # TBD: Jetson running L1 (YOLO11s at 1280)
+    battery_endurance_hover_s: float = 1500.0   # capacity = 25 min of hovering with L0 running
+    reserve_frac: float = 0.10          # TBD: never planned below 10% of capacity
+    return_margin: float = 1.3          # TBD: safety factor on the estimated return energy
+    swap_s: float = 120.0               # TBD: land, swap battery, take off
+    init_soc_min: float = 0.35          # TBD: episodes start mid-operation, so some drones
+    init_soc_max: float = 1.0           #      must return during the episode
+
     def __post_init__(self) -> None:
         if self.site_size_m <= 0 or self.cell_size_m <= 0:
             raise ValueError("site and cell size must be positive")
@@ -94,6 +106,10 @@ class CEPSConfig:
             raise ValueError("need 0 < event_min_s <= event_max_s")
         if self.event_rate_per_s < 0 or not 0.0 <= self.l0_false_alarm < 1.0:
             raise ValueError("event rate must be >= 0 and l0_false_alarm in [0, 1)")
+        if not 0.0 <= self.reserve_frac < self.init_soc_min <= self.init_soc_max <= 1.0:
+            raise ValueError("need 0 <= reserve_frac < init_soc_min <= init_soc_max <= 1")
+        if self.return_margin < 1.0 or self.cruise_speed_mps <= 0 or self.climb_speed_mps <= 0:
+            raise ValueError("return_margin must be >= 1 and speeds positive")
         if not self.zones:
             raise ValueError("at least one zone is required")
 

@@ -9,7 +9,8 @@ Three panels per frame:
 
 The demo: UAV-1 and UAV-2 sweep lawnmower lanes at 60 m (L0 screening);
 UAV-3 is a simple responder that flies to the nearest alarm, descends to 20 m,
-hovers to verify (L1) and climbs back. It exists to check the environment
+hovers to verify (L1) and climbs back. Every drone has a battery; when the
+reserve rule fires it flies home, lands, swaps the battery and resumes. It exists to check the environment
 pieces visually, not as a baseline.
 
 Usage (repo root):  python -m experiments.visualize_episode [out.gif] [steps] [seed]
@@ -26,12 +27,13 @@ from PIL import Image, ImageDraw
 from envs.ceps.aoi import AoIState, footprint_half_width_m, footprint_mask, l1_valid
 from envs.ceps.config import CEPSConfig
 from envs.ceps.detection import screen, verify
+from envs.ceps.energy import Battery, compute_power_w, propulsion_power_w
 from envs.ceps.events import EventProcess
 from envs.ceps.site import NO_FLY, ZONE_COLOURS, build_primary_site
 
 PANEL = 300          # pixels per panel side
-CRUISE = 10.0        # m/s
-CLIMB = 3.0          # m/s
+CRUISE = CEPSConfig().cruise_speed_mps
+CLIMB = CEPSConfig().climb_speed_mps
 
 
 @dataclass
@@ -46,12 +48,46 @@ class Drone:
     wp: int = 0
     hovered: float = 0.0
     loop: bool = True          # patrol drones repeat their route; the responder does not
+    vz: float = 0.0
+    battery: Battery | None = None
+    mode: str = "mission"      # mission | returning | swapping
+    swap_left: float = 0.0
+    saved: tuple = ()          # mission (waypoints, wp, loop) kept while away
 
     @property
     def idle(self) -> bool:
         return not self.loop and self.wp >= len(self.waypoints)
 
+    @property
+    def sensing(self) -> bool:
+        return self.mode != "swapping" and self.h > 1.0
+
+    def go_home(self, hx: float, hy: float) -> None:
+        self.saved = (self.waypoints, self.wp, self.loop)
+        self.waypoints, self.wp, self.loop = [(hx, hy, 60.0, 0.0), (hx, hy, 0.0, 0.0)], 0, False
+        self.mode = "returning"
+
+    def update_mode(self, cfg: CEPSConfig) -> None:
+        if self.mode == "returning" and self.idle:
+            self.mode, self.swap_left = "swapping", cfg.swap_s
+        elif self.mode == "swapping":
+            self.swap_left -= cfg.sim_dt_s
+            if self.swap_left <= 0:
+                self.battery.swap()
+                waypoints, wp, loop = self.saved
+                if not loop:                                    # responder: just take off again
+                    waypoints, wp = [(self.x, self.y, 60.0, 0.0)], 0
+                self.waypoints, self.wp, self.loop, self.mode = waypoints, wp, loop, "mission"
+
     def step(self, dt: float) -> None:
+        h0 = self.h
+        self._move(dt)
+        self.vz = (self.h - h0) / dt
+
+    def _move(self, dt: float) -> None:
+        if self.mode == "swapping":
+            self.speed, self.dwell = 0.0, 0.0
+            return
         if self.idle:
             self.speed = 0.0
             self.dwell = 0.0 if self.h > 25.0 else self.dwell + dt
@@ -98,7 +134,7 @@ def verify_hop(x: float, y: float) -> list:
 
 def assign_responder(d: Drone, alarm: np.ndarray, cell: float) -> None:
     """If idle, send the responder to the nearest alarmed cell (greedy, scripted)."""
-    if not d.idle:
+    if not d.idle or d.mode != "mission":
         return
     rows, cols = np.nonzero(alarm)
     if rows.size == 0:
@@ -139,6 +175,10 @@ def render(site, aoi, drones, cfg, t, events, false_alarms) -> Image.Image:
         cx, cy, rr = (e.col + 0.5) * c, (e.row + 0.5) * c, 5
         draw.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=fill, outline=(255, 255, 255))
     for d in drones:
+        if not d.sensing:
+            r = 4
+            draw.ellipse([d.x * s - r, d.y * s - r, d.x * s + r, d.y * s + r], fill=(150, 150, 150))
+            continue
         w = footprint_half_width_m(d.h, cfg.camera_half_fov_deg)
         valid = l1_valid(d.h, d.speed, d.dwell, cfg)
         box = [(d.x - w) * s, (d.y - w) * s, (d.x + w) * s, (d.y + w) * s]
@@ -154,7 +194,8 @@ def render(site, aoi, drones, cfg, t, events, false_alarms) -> Image.Image:
         x0 = 10 + i * (PANEL + 10)
         frame.paste(p, (x0, 30))
         td.text((x0, 10), title, fill=(20, 30, 60))
-    status = "   ".join(f"{d.name}: {d.h:3.0f} m" for d in drones)
+    label = lambda d: "swap" if d.mode == "swapping" else f"{d.h:2.0f} m"
+    status = "  ".join(f"{d.name}: {label(d)} {100 * d.battery.soc:3.0f}%" for d in drones)
     sm = events.summary(t + 1)
     tally = f"events {sm['events']}: confirmed {sm['confirmed']}, alarms open {int(aoi.alarm.sum())}"
     td.text((10, PANEL + 36), f"t = {t:3d} s   {status}   {tally}", fill=(20, 30, 60))
@@ -169,6 +210,12 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0):
     aoi = AoIState.initial(site, cfg, rng)
     events = EventProcess(site, cfg, rng)
     drones = make_demo_team()
+    for d in drones:
+        d.battery = Battery.initial(cfg, rng)
+    r0, c0 = site.home_cell
+    hx, hy = (c0 + 0.5) * cfg.cell_size_m, (r0 + 0.5) * cfg.cell_size_m
+    energy = {"l0_kj": 0.0, "l1_kj": 0.0, "transit_kj": 0.0}
+    returns, reserve_steps = 0, 0
     false_seen = np.zeros_like(aoi.alarm)
     n_false = 0
     frames = []
@@ -181,9 +228,22 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0):
         new_alarms = np.zeros_like(aoi.alarm)
         confirmed = np.zeros_like(aoi.alarm)
         for d in drones:
+            d.update_mode(cfg)
+            if d.mode == "mission" and d.battery.must_return(float(np.hypot(d.x - hx, d.y - hy)), d.h, cfg):
+                d.go_home(hx, hy)
+                returns += 1
             d.step(cfg.sim_dt_s)
+            valid = d.sensing and l1_valid(d.h, d.speed, d.dwell, cfg)
+            if d.mode != "swapping":
+                p = propulsion_power_w(d.speed, d.vz) + compute_power_w("l1" if valid else "l0", cfg)
+                used = d.battery.drain(p, cfg.sim_dt_s) / 1000.0
+                key = "l1_kj" if valid else ("transit_kj" if d.mode == "returning" else "l0_kj")
+                energy[key] += used
+                reserve_steps += d.battery.below_reserve(cfg) and d.h > 1.0
+            if not d.sensing:
+                continue
             fp = footprint_mask(site, d.x, d.y, d.h, cfg.camera_half_fov_deg)
-            if l1_valid(d.h, d.speed, d.dwell, cfg):
+            if valid:
                 verified |= fp
                 confirmed |= verify(fp, active, d.h, d.speed, cfg, rng)
             else:
@@ -206,6 +266,9 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0):
             frames.append(render(site, aoi, drones, cfg, t, events, false_seen))
     summary = events.summary(steps)
     summary["false_alarms"] = n_false
+    summary["energy_kj"] = {k: round(v, 1) for k, v in energy.items()}
+    summary["returns_home"] = returns
+    summary["steps_below_reserve"] = int(reserve_steps)
     return summary, frames
 
 

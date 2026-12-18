@@ -29,3 +29,21 @@ def test_viewer_writes_gif(tmp_path):
     out = tmp_path / "demo.gif"
     main(str(out), "30")
     assert out.stat().st_size > 0
+
+
+def test_low_battery_drone_returns_swaps_and_resumes():
+    from envs.ceps.energy import Battery, capacity_j
+    cfg = CEPSConfig()
+    d = make_demo_team()[0]
+    cap = capacity_j(cfg)
+    d.battery = Battery(cap, 0.105 * cap)
+    hx, hy = 45.0, 35.0
+    assert d.battery.must_return(float(np.hypot(d.x - hx, d.y - hy)), d.h, cfg)
+    d.go_home(hx, hy)
+    modes = []
+    for _ in range(400):
+        d.update_mode(cfg)
+        d.step(cfg.sim_dt_s)
+        modes.append(d.mode)
+    assert "swapping" in modes and modes[-1] == "mission"
+    assert d.battery.soc == 1.0 and d.loop
