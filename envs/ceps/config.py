@@ -50,6 +50,8 @@ class CEPSConfig:
     sim_dt_s: float = 1.0               # primitive step; ages tick once per step
     macro_min_s: float = 5.0            # proposal: decision every 5-10 s
     macro_max_s: float = 10.0
+    verify_hover_s: float = 6.0         # TBD: hover at 20 m; >= dwell_s, so ~3 valid L1 frames
+    n_alarm_slots: int = 3              # VERIFY actions target the k nearest known alarms
 
     # --- objective (proposal, Sec. 5) ---------------------------------------
     beta: float = 0.3                   # TBD: screened vs verified trade-off
@@ -121,6 +123,8 @@ class CEPSConfig:
             raise ValueError("grid_n must be a multiple of obs_coarse_blocks")
         if not 0.0 <= self.comm_drop_prob < 1.0:
             raise ValueError("comm_drop_prob must be in [0, 1)")
+        if self.verify_hover_s < self.dwell_s or self.n_alarm_slots < 1:
+            raise ValueError("need verify_hover_s >= dwell_s and n_alarm_slots >= 1")
         if not self.zones:
             raise ValueError("at least one zone is required")
 

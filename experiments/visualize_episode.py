@@ -8,8 +8,8 @@ Three panels per frame:
   3. verified age A_v per cell
 
 The demo: UAV-1 and UAV-2 sweep lawnmower lanes at 60 m (L0 screening);
-UAV-3 is a simple responder that flies to the nearest alarm, descends to 20 m,
-hovers to verify (L1) and climbs back. It only knows alarms that reached it by
+UAV-3 is a simple responder built on the macro-actions: VERIFY_0 (nearest
+known alarm) when allowed, otherwise STAY. It only knows alarms that reached it by
 radio (150 m, relayed drone to drone). Every drone has a battery; when the
 reserve rule fires it flies home, lands, swaps the battery and resumes. It exists to check the environment
 pieces visually, not as a baseline.
@@ -20,11 +20,11 @@ Usage (repo root):  python -m experiments.visualize_episode [out.gif] [steps] [s
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass, field
-
 import numpy as np
 from PIL import Image, ImageDraw
 
+from envs.ceps.actions import (DIRECTIONS, MOVE, STAY, action_mask, apply_action, block_m, macro_done,
+                               nearest_alarms)
 from envs.ceps.aoi import AoIState, footprint_half_width_m, footprint_mask, l1_valid
 from envs.ceps.comms import Belief, gossip, links
 from envs.ceps.config import CEPSConfig
@@ -33,86 +33,9 @@ from envs.ceps.energy import Battery, compute_power_w, propulsion_power_w
 from envs.ceps.events import EventProcess
 from envs.ceps.observation import actor_obs, global_state, own_features
 from envs.ceps.site import NO_FLY, ZONE_COLOURS, build_primary_site
+from envs.ceps.uav import UAV
 
 PANEL = 300          # pixels per panel side
-CRUISE = CEPSConfig().cruise_speed_mps
-CLIMB = CEPSConfig().climb_speed_mps
-
-
-@dataclass
-class Drone:
-    name: str
-    waypoints: list            # (x, y, h, hover_s)
-    x: float = 0.0
-    y: float = 0.0
-    h: float = 60.0
-    speed: float = 0.0
-    dwell: float = 0.0
-    wp: int = 0
-    hovered: float = 0.0
-    loop: bool = True          # patrol drones repeat their route; the responder does not
-    vz: float = 0.0
-    battery: Battery | None = None
-    mode: str = "mission"      # mission | returning | swapping
-    swap_left: float = 0.0
-    saved: tuple = ()          # mission (waypoints, wp, loop) kept while away
-
-    @property
-    def idle(self) -> bool:
-        return not self.loop and self.wp >= len(self.waypoints)
-
-    @property
-    def sensing(self) -> bool:
-        return self.mode != "swapping" and self.h > 1.0
-
-    def go_home(self, hx: float, hy: float) -> None:
-        self.saved = (self.waypoints, self.wp, self.loop)
-        self.waypoints, self.wp, self.loop = [(hx, hy, 60.0, 0.0), (hx, hy, 0.0, 0.0)], 0, False
-        self.mode = "returning"
-
-    def update_mode(self, cfg: CEPSConfig) -> None:
-        if self.mode == "returning" and self.idle:
-            self.mode, self.swap_left = "swapping", cfg.swap_s
-        elif self.mode == "swapping":
-            self.swap_left -= cfg.sim_dt_s
-            if self.swap_left <= 0:
-                self.battery.swap()
-                waypoints, wp, loop = self.saved
-                if not loop:                                    # responder: just take off again
-                    waypoints, wp = [(self.x, self.y, 60.0, 0.0)], 0
-                self.waypoints, self.wp, self.loop, self.mode = waypoints, wp, loop, "mission"
-
-    def step(self, dt: float) -> None:
-        h0 = self.h
-        self._move(dt)
-        self.vz = (self.h - h0) / dt
-
-    def _move(self, dt: float) -> None:
-        if self.mode == "swapping":
-            self.speed, self.dwell = 0.0, 0.0
-            return
-        if self.idle:
-            self.speed = 0.0
-            self.dwell = 0.0 if self.h > 25.0 else self.dwell + dt
-            return
-        tx, ty, th, hover = self.waypoints[self.wp % len(self.waypoints)]
-        dx, dy, dh = tx - self.x, ty - self.y, th - self.h
-        dist = float(np.hypot(dx, dy))
-        if abs(dh) > 1e-6:                                   # change altitude first, then move
-            self.h += float(np.clip(dh, -CLIMB * dt, CLIMB * dt))
-            self.speed = 0.0
-        elif dist > 1e-6:
-            move = min(dist, CRUISE * dt)
-            self.x += dx / dist * move
-            self.y += dy / dist * move
-            self.speed = move / dt
-        else:
-            self.speed = 0.0
-            self.hovered += dt
-            if self.hovered >= hover:
-                self.wp += 1
-                self.hovered = 0.0
-        self.dwell = self.dwell + dt if self.speed == 0.0 and abs(dh) <= 1e-6 else 0.0
 
 
 def lawnmower(lanes_y, h=60.0):
@@ -123,10 +46,14 @@ def lawnmower(lanes_y, h=60.0):
     return pts
 
 
-def make_demo_team() -> list[Drone]:
-    d1 = Drone("UAV-1", lawnmower([42.0, 126.0]), x=40.0, y=35.0)
-    d2 = Drone("UAV-2", lawnmower([210.0, 294.0, 378.0]), x=40.0, y=35.0)
-    d3 = Drone("UAV-3", [], x=200.0, y=200.0, loop=False)          # responder, starts mid-site
+Drone = UAV          # older name, kept for the tests
+
+
+def make_demo_team(cfg: CEPSConfig | None = None) -> list[UAV]:
+    cfg = cfg or CEPSConfig()
+    d1 = UAV.from_config("UAV-1", cfg, waypoints=lawnmower([42.0, 126.0]), x=40.0, y=35.0)
+    d2 = UAV.from_config("UAV-2", cfg, waypoints=lawnmower([210.0, 294.0, 378.0]), x=40.0, y=35.0)
+    d3 = UAV.from_config("UAV-3", cfg, x=200.0, y=200.0, loop=False)   # responder, starts mid-site
     return [d1, d2, d3]
 
 
@@ -135,7 +62,7 @@ def verify_hop(x: float, y: float) -> list:
     return [(x, y, 60.0, 0.0), (x, y, 20.0, 8.0), (x, y, 60.0, 0.0)]
 
 
-def assign_responder(d: Drone, alarm: np.ndarray, cell: float) -> None:
+def assign_responder(d: UAV, alarm: np.ndarray, cell: float) -> None:
     """If idle, send the responder to the nearest alarmed cell (greedy, scripted)."""
     if not d.idle or d.mode != "mission":
         return
@@ -145,6 +72,27 @@ def assign_responder(d: Drone, alarm: np.ndarray, cell: float) -> None:
     cx, cy = (cols + 0.5) * cell, (rows + 0.5) * cell
     i = int(np.argmin(np.hypot(cx - d.x, cy - d.y)))
     d.waypoints, d.wp = verify_hop(float(cx[i]), float(cy[i])), 0
+
+
+def responder_choice(uav: UAV, belief, site, cfg: CEPSConfig) -> int:
+    """Scripted rule: first allowed VERIFY slot (nearest first); if all are
+    blocked by no-fly zones, the allowed MOVE that gets closest to the nearest
+    alarm; otherwise STAY."""
+    m = action_mask(uav, belief, site, cfg)
+    verify = np.flatnonzero(m[9:]) + 9
+    if verify.size:
+        return int(verify[0])
+    alarms = nearest_alarms(belief, uav.x, uav.y, site, 1)
+    if not alarms:
+        return STAY
+    tx, ty = (alarms[0][1] + 0.5) * cfg.cell_size_m, (alarms[0][0] + 0.5) * cfg.cell_size_m
+    b = block_m(cfg)
+    best, best_d = STAY, np.hypot(tx - uav.x, ty - uav.y)
+    for name, (dx, dy) in DIRECTIONS.items():
+        d = np.hypot(tx - uav.x - dx * b, ty - uav.y - dy * b)
+        if m[MOVE[name]] and d < best_d:
+            best, best_d = MOVE[name], d
+    return best
 
 
 def age_colours(age: np.ndarray, max_age: int, flyable: np.ndarray) -> np.ndarray:
@@ -216,7 +164,7 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0, cfg: CEPSConfi
     site = build_primary_site(cfg)
     aoi = AoIState.initial(site, cfg, rng)
     events = EventProcess(site, cfg, rng)
-    drones = make_demo_team()
+    drones = make_demo_team(cfg)
     for d in drones:
         d.battery = Battery.initial(cfg, rng)
     r0, c0 = site.home_cell
@@ -230,7 +178,9 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0, cfg: CEPSConfi
     frames = []
     for t in range(steps):
         events.step(t)
-        assign_responder(drones[2], beliefs[2].alarm(), cfg.cell_size_m)   # acts on its own belief
+        responder = drones[2]                                   # scripted policy on the macro-actions
+        if macro_done(responder, beliefs[2]):
+            apply_action(responder, responder_choice(responder, beliefs[2], site, cfg), beliefs[2], site, cfg)
         active = events.active_mask(t)
         screened = np.zeros_like(aoi.alarm)
         verified = np.zeros_like(aoi.alarm)
