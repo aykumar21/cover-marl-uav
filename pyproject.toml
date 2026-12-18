@@ -14,7 +14,7 @@ dependencies = ["numpy>=1.24"]
 train = ["torch>=2.2", "torchrl", "benchmarl", "vmas"]
 # Perception measurement on the Jetson (TensorRT comes with JetPack, not pip)
 jetson = ["opencv-python", "ultralytics"]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "pillow"]
 
 [tool.setuptools.packages.find]
 include = ["envs*", "cover*", "baselines*", "perception*", "experiments*"]
