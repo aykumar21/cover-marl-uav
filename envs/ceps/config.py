@@ -42,6 +42,9 @@ class CEPSConfig:
     v_v_mps: float = 1.0                # TBD(Phase 1): L1 valid only if v <= v_v
     dwell_s: float = 3.0                # TBD(Phase 1): L1 valid only if dwell >= delta
 
+    # --- camera (nadir, square footprint) -----------------------------------
+    camera_half_fov_deg: float = 45.0   # set by project lead: edge of view 45 deg from optical axis (90 deg full FOV)
+
     # --- timing -------------------------------------------------------------
     episode_s: float = 600.0            # proposal: 10-15 min episodes
     sim_dt_s: float = 1.0               # primitive step; ages tick once per step
@@ -69,6 +72,8 @@ class CEPSConfig:
             raise ValueError("beta must be in [0, 1]")
         if not 0 < self.macro_min_s <= self.macro_max_s:
             raise ValueError("need 0 < macro_min_s <= macro_max_s")
+        if not 0.0 < self.camera_half_fov_deg < 89.0:
+            raise ValueError("camera_half_fov_deg must be in (0, 89)")
         if not self.zones:
             raise ValueError("at least one zone is required")
 
