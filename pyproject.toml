@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cover-marl-uav"
+version = "0.1.0"
+description = "CoVeR: cooperative coverage-verification scheduling for energy-constrained edge-AI UAV teams"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+# Layer A training (run on the GPU server): batched CEPS env + MAPPO
+train = ["torch>=2.2", "torchrl", "benchmarl", "vmas"]
+# Perception measurement on the Jetson (TensorRT comes with JetPack, not pip)
+jetson = ["opencv-python", "ultralytics"]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+include = ["envs*", "cover*", "baselines*", "perception*", "experiments*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

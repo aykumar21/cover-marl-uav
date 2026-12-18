@@ -36,6 +36,20 @@ File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 
 **Novelty:** two-tier AoI with alarm escalation (N1), motion-coupled verification (N2), hardware-measured perception costs closed through HIL (N3), and a learned team policy benchmarked against a calibrated rule cascade (N4).
 
+## Development setup
+
+```bash
+# laptop / WSL (environment code, tests, baselines): CPU is enough
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+pytest
+
+# GPU server (Layer A training)
+pip install -e ".[train,dev]"
+```
+
+All facility, team, altitude, timing and objective parameters live in `envs/ceps/config.py` (`CEPSConfig`). Values marked `TBD(Phase 1)` are placeholders until measured.
+
 ## Stack
 
 Python · PyTorch · BenchMARL/TorchRL · ROS 2 Humble · PX4 · Gazebo Harmonic · TensorRT · JetPack 6 (Ubuntu 22.04)
