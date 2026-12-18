@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from envs.ceps.actions import (MOVE, STAY, action_mask, action_names, apply_action, macro_done,
-                               n_actions, nearest_alarms, path_clear, return_action)
+                               inspect_action, n_actions, nearest_alarms, path_clear, return_action)
 from envs.ceps.aoi import AoIState, l1_valid
 from envs.ceps.comms import Belief
 from envs.ceps.config import CEPSConfig
@@ -32,9 +32,10 @@ def _run(uav, belief, limit=300):
 
 
 def test_action_space():
-    assert n_actions(CFG) == 13 and action_names(CFG)[0] == "STAY"
+    assert n_actions(CFG) == 14 and action_names(CFG)[0] == "STAY"
     assert action_names(CFG)[MOVE["NE"]] == "MOVE_NE" and action_names(CFG)[11] == "VERIFY_2"
-    assert return_action(CFG) == 12 and action_names(CFG)[12] == "RETURN_HOME"
+    assert inspect_action(CFG) == 12 and action_names(CFG)[12] == "INSPECT"
+    assert return_action(CFG) == 13 and action_names(CFG)[13] == "RETURN_HOME"
 
 
 def test_mask_at_corner_and_without_alarms():
@@ -134,3 +135,16 @@ def test_return_home_offered_only_on_low_battery_and_lands_for_swap():
         uav.step(CFG.sim_dt_s)
         modes.append(uav.mode)
     assert "swapping" in modes and uav.mode == "mission" and uav.battery.soc == 1.0
+
+
+def test_inspect_refreshes_verified_age_in_place():
+    uav = UAV.from_config("u", CFG, x=145.0, y=205.0)
+    b = _belief()
+    apply_action(uav, inspect_action(CFG), b, SITE, CFG)
+    valid, t = 0, 0
+    while not macro_done(uav, b):
+        uav.step(CFG.sim_dt_s)
+        valid += l1_valid(uav.h, uav.speed, uav.dwell, CFG)
+        t += 1
+    assert valid >= 3 and (uav.x, uav.y, uav.h) == (145.0, 205.0, 60.0)
+    assert 30 <= t <= 35                                          # ~13 s down, 6 s hover, ~13 s up

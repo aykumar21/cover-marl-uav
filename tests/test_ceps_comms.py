@@ -72,3 +72,19 @@ def test_teammate_reports_newest_wins():
     b.merge(a)
     assert tuple(b.team[0]) == (1, 2, 60, 0.9, 10)
     assert a.team[1, 4] == NEVER
+
+
+def test_repeated_alarm_evidence_and_merge():
+    aoi = _truth()
+    a, b = Belief.from_truth(aoi, 2), Belief.from_truth(aoi, 2)
+    a.observe(5, _mask(), _mask(), _mask((10, 10)))
+    assert a.alarm()[10, 10] and not a.repeated_alarm()[10, 10]      # one hit
+    b.observe(9, _mask(), _mask(), _mask((10, 10)))
+    a.merge(b)
+    assert a.repeated_alarm()[10, 10] and a.first_alarm[10, 10] == 5  # two hits, two UAVs
+    a.observe(12, _mask(), _mask((10, 10)), _mask())                  # verified
+    assert not a.alarm()[10, 10] and not a.repeated_alarm()[10, 10]
+    b.merge(a)                                                        # old evidence must not return
+    assert not b.alarm()[10, 10]
+    b.observe(20, _mask(), _mask(), _mask((10, 10)))
+    assert b.alarm()[10, 10] and not b.repeated_alarm()[10, 10]       # fresh, single hit

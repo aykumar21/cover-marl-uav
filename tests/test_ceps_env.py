@@ -130,3 +130,17 @@ def test_returning_early_avoids_the_battery_cost():
             obs, r, c, tau, done, info = env.step(acts)
         s = env.summary()
         assert s["forced_returns"] == 0 and s["returns_home"] >= 3
+
+
+def test_close_looks_counted_once_per_hover():
+    from envs.ceps.actions import inspect_action
+    env = CEPSEnv()
+    obs, info = env.reset(0)
+    acts = np.zeros(3, dtype=int)
+    acts[0] = inspect_action(env.cfg)
+    obs, r, c, tau, done, info = env.step(acts)
+    while not info["ready"][0]:
+        a = np.zeros(3, dtype=int)
+        obs, r, c, tau, done, info = env.step(a)
+    s = env.summary()
+    assert s["close_looks"] == 1                     # one INSPECT = one look, not one per frame

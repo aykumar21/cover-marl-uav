@@ -12,9 +12,9 @@ SITE = build_primary_site(CFG)
 
 
 def test_dimensions():
-    assert obs_dim(CFG) == 8 + 11 * 11 * 5 + 8 * 8 * 3 + 6 * 2 == 817
+    assert obs_dim(CFG) == 8 + 11 * 11 * 6 + 8 * 8 * 3 + 6 * 2 == 938
     assert state_dim(CFG) == 5 * 1600 + 8 * 3 == 8024
-    assert obs_dim(CEPSConfig(n_uavs=6)) == 817 + 6 * 3      # grows only by teammate rows
+    assert obs_dim(CEPSConfig(n_uavs=6)) == 938 + 6 * 3      # grows only by teammate rows
 
 
 def test_local_window_centre_and_padding():

@@ -30,3 +30,6 @@ data/
 .vscode/
 .DS_Store
 *Zone.Identifier
+
+# Evaluation outputs (regenerate with python -m experiments.evaluate)
+results/

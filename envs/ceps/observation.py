@@ -3,8 +3,9 @@
 Actor observation for UAV i, a flat float32 vector of four parts:
 
   own (8)        x, y, h, speed, battery, mode one-hot (mission/returning/swapping)
-  local (K*K*5)  egocentric window from i's belief, K = obs_window_cells:
-                 screened age, verified age, alarm, zone weight, valid cell
+  local (K*K*6)  egocentric window from i's belief, K = obs_window_cells:
+                 screened age, verified age, alarm, repeated alarm,
+                 zone weight, valid cell
   coarse (B*B*3) whole site from i's belief, averaged over B x B blocks:
                  screened age, verified age, share of alarmed cells
   team (6*(N-1)) last-known teammate states, in id order:
@@ -29,6 +30,7 @@ from .site import SiteMap
 MODES = ("mission", "returning", "swapping")
 OWN_DIM = 5 + len(MODES)
 TEAM_DIM = 6
+LOCAL_CHANNELS = 6
 
 
 def own_features(x, y, h, speed, soc, mode, cfg: CEPSConfig) -> np.ndarray:
@@ -39,14 +41,15 @@ def own_features(x, y, h, speed, soc, mode, cfg: CEPSConfig) -> np.ndarray:
 
 def obs_dim(cfg: CEPSConfig) -> int:
     k, b = cfg.obs_window_cells, cfg.obs_coarse_blocks
-    return OWN_DIM + k * k * 5 + b * b * 3 + TEAM_DIM * (cfg.n_uavs - 1)
+    return OWN_DIM + k * k * LOCAL_CHANNELS + b * b * 3 + TEAM_DIM * (cfg.n_uavs - 1)
 
 
 def _maps(belief: Belief, site: SiteMap, t: int) -> np.ndarray:
-    """(5, n, n) belief channels on the site grid."""
+    """(6, n, n) belief channels on the site grid."""
     a_s, a_v = belief.ages(t)
     return np.stack([a_s / belief.max_age, a_v / belief.max_age, belief.alarm().astype(float),
-                     site.weight / site.weight.max(), site.flyable.astype(float)])
+                     belief.repeated_alarm().astype(float), site.weight / site.weight.max(),
+                     site.flyable.astype(float)])
 
 
 def local_window(maps: np.ndarray, row: int, col: int, k: int) -> np.ndarray:

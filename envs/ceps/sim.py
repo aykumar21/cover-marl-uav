@@ -68,6 +68,13 @@ class Metrics:
     belief_err: list = field(default_factory=list)
     age_penalty: list = field(default_factory=list)
     rewards: list = field(default_factory=list)
+    w_verified_age: list = field(default_factory=list)   # priority-weighted mean verified age (steps)
+    w_screened_age: list = field(default_factory=list)
+    crit_verified_age: list = field(default_factory=list)  # mean verified age over top-weight cells
+    looks: int = 0                    # close looks (first valid L1 frame of each hover)
+    look_cells: int = 0               # cells under those looks
+    redundant_cells: int = 0          # ... verified < redundant_window_s before the look began
+    link_steps: int = 0               # radio links in range, summed over ticks
 
 
 class CEPSSim:
@@ -85,6 +92,7 @@ class CEPSSim:
         self.beliefs = [Belief.from_truth(self.aoi, len(self.uavs)) for _ in self.uavs]
         self.false_seen = np.zeros_like(self.aoi.alarm)
         self.adj = np.zeros((len(self.uavs),) * 2, dtype=bool)
+        self.was_valid = [False] * len(self.uavs)
         self.metrics = Metrics()
         self.t = 0
 
@@ -112,6 +120,7 @@ class CEPSSim:
         new_alarms, confirmed = np.zeros_like(aoi.alarm), np.zeros_like(aoi.alarm)
         cost_bat, cost_cmp = np.zeros(n), np.zeros(n)
         hx, hy = self.home
+        recent = aoi.verified_age < cfg.redundant_window_s       # before this tick's looks
         for i, d in enumerate(self.uavs):
             d.update_mode(cfg)
             if d.mode == "mission" and d.battery.must_return(float(np.hypot(d.x - hx, d.y - hy)), d.h, cfg):
@@ -128,12 +137,18 @@ class CEPSSim:
                 m.energy_kj[key] += used
                 m.steps_below_reserve += int(d.battery.below_reserve(cfg) and d.h > 1.0)
             cost_cmp[i] = float(l1_on)
+            new_look = valid and not self.was_valid[i]
+            self.was_valid[i] = valid
             self.beliefs[i].report_self(i, t, d.x, d.y, d.h, d.battery.soc)
             if not d.sensing:
                 continue
             fp = footprint_mask(site, d.x, d.y, d.h, cfg.camera_half_fov_deg)
             none = np.zeros_like(fp)
             if valid:
+                if new_look:                             # first valid frame of a hover
+                    m.looks += 1
+                    m.look_cells += int(fp.sum())
+                    m.redundant_cells += int((fp & recent).sum())
                 verified |= fp
                 confirmed |= verify(fp, active, d.h, d.speed, cfg, rng)
                 self.beliefs[i].observe(t, none, fp, none)
@@ -164,6 +179,11 @@ class CEPSSim:
         fly = site.flyable
         m.belief_err.append(np.mean([np.abs(b.ages(t)[0] - aoi.screened_age)[fly].mean() for b in self.beliefs]))
         m.age_penalty.append(pen)
+        w = site.weight
+        m.w_verified_age.append(float((w * aoi.verified_age).sum() / w.sum()))
+        m.w_screened_age.append(float((w * aoi.screened_age).sum() / w.sum()))
+        m.crit_verified_age.append(float(aoi.verified_age[w >= w.max()].mean()))
+        m.link_steps += int(np.triu(self.adj).sum())
         m.l1_steps += int(cost_cmp.sum())
         self.t += 1
         reward = -pen + cfg.conf_reward * conf_bonus
@@ -192,4 +212,14 @@ class CEPSSim:
         s["l1_duty"] = round(m.l1_steps / max(1, self.t * len(self.uavs)), 3)
         s["belief_error_s"] = round(float(np.mean(m.belief_err)) * cfg.sim_dt_s, 1) if m.belief_err else None
         s["mean_age_penalty"] = round(float(np.mean(m.age_penalty)), 4) if m.age_penalty else None
+        dt = cfg.sim_dt_s
+        s["w_verified_aoi_s"] = round(float(np.mean(m.w_verified_age)) * dt, 1) if m.w_verified_age else None
+        s["critical_verified_aoi_s"] = (round(float(np.mean(m.crit_verified_age)) * dt, 1)
+                                        if m.crit_verified_age else None)
+        s["w_screened_aoi_s"] = round(float(np.mean(m.w_screened_age)) * dt, 1) if m.w_screened_age else None
+        s["close_looks"] = m.looks
+        s["redundant_look_rate"] = round(m.redundant_cells / m.look_cells, 3) if m.look_cells else 0.0
+        s["episode_return"] = round(float(np.sum(m.rewards)), 2)
+        s["team_energy_kj"] = round(sum(m.energy_kj.values()), 1)
+        s["mean_links"] = round(m.link_steps / max(1, self.t), 2)
         return s

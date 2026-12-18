@@ -60,6 +60,7 @@ class CEPSConfig:
                                         #   (L1 runs whenever h <= h_v); placeholder until the
                                         #   Jetson's power/thermal limit is measured
     gamma: float = 0.995                # TBD: per-second discount (~200 s horizon)
+    redundant_window_s: float = 60.0    # a look at a cell verified less than this ago is redundant
     random_start: bool = True           # UAVs start at random flyable cells at 60 m (mid-operation)
     beta: float = 0.3                   # TBD: screened vs verified trade-off
     kappa: float = 2.0                  # TBD: alarm escalation factor
