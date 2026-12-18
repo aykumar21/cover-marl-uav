@@ -3,6 +3,7 @@
 Usage (repo root):
     python -m experiments.train                      # defaults (TrainConfig)
     python -m experiments.train 150 8 runs/trial     # iterations, episodes/iter, out dir
+    python -m experiments.train 120 8 runs/diag 0 cmp   # seed, learned constraints (ablation)
 
 Writes <out>/log.jsonl (one line per iteration) and <out>/actor.pt (+ checkpoints).
 """
@@ -17,12 +18,15 @@ from pathlib import Path
 import torch
 
 from cover.mappo_lagrangian import MAPPOLagrangian, TrainConfig
+from envs.ceps.config import CEPSConfig
 
 
-def main(iterations: str = "150", episodes: str = "8", out: str = "runs/trial", seed: str = "0") -> None:
+def main(iterations: str = "150", episodes: str = "8", out: str = "runs/trial", seed: str = "0",
+         constraints: str = "bat,cmp") -> None:
     torch.set_num_threads(max(1, torch.get_num_threads()))
-    tc = TrainConfig(iterations=int(iterations), episodes_per_iter=int(episodes), seed=int(seed))
-    algo = MAPPOLagrangian(tc=tc)
+    tc = TrainConfig(iterations=int(iterations), episodes_per_iter=int(episodes), seed=int(seed),
+                     constraints=constraints)
+    algo = MAPPOLagrangian(CEPSConfig(randomize_detection=True), tc)   # train on randomised P_d
     out_dir = Path(out)
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()

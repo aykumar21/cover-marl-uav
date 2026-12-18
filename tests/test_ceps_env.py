@@ -144,3 +144,23 @@ def test_close_looks_counted_once_per_hover():
         obs, r, c, tau, done, info = env.step(a)
     s = env.summary()
     assert s["close_looks"] == 1                     # one INSPECT = one look, not one per frame
+
+
+def test_quiet_weight_one_recovers_original_reward():
+    cfg = CEPSConfig(verified_quiet_weight=1.0)
+    sim = CEPSSim(cfg, 0)
+    sim.aoi.alarm[5, 5] = True
+    a_s, a_v = sim.aoi.normalised()
+    w = sim.site.weight
+    original = (w * (cfg.beta * a_s + (1 - cfg.beta) * (1 + cfg.kappa * sim.aoi.alarm) * a_v)).sum() / w.sum()
+    assert np.isclose(age_penalty(sim.aoi, sim.site, cfg), original)
+
+
+def test_detection_randomisation_changes_curves_not_episode():
+    from dataclasses import replace
+    base = CEPSConfig()
+    a, b = CEPSSim(replace(base, randomize_detection=True), 4), CEPSSim(base, 4)
+    assert a.cfg.l0_p50_px != base.l0_p50_px and a.cfg.l0_false_alarm != base.l0_false_alarm
+    assert 0.75 * base.l0_p50_px <= a.cfg.l0_p50_px <= 1.25 * base.l0_p50_px
+    assert (a.aoi.verified_age == b.aoi.verified_age).all()               # same episode otherwise
+    assert [u.battery.soc for u in a.uavs] == [u.battery.soc for u in b.uavs]

@@ -3,7 +3,8 @@
 Usage (repo root):
     python -m experiments.evaluate                       # all rule baselines + random, 30 seeds
     python -m experiments.evaluate auction_ssp 50        # one method, 50 seeds
-    python -m experiments.evaluate auction_ssp,runs/trial/actor.pt 30   # baseline vs trained
+    python -m experiments.evaluate auction_ssp,runs/trial/actor.pt 30   # baseline vs trained (greedy)
+    python -m experiments.evaluate runs/trial/actor.pt:sample 30         # trained, sampled actions
 
 Writes results/eval_<method>.json (per-episode metrics) and prints a table.
 IQM = mean of the middle 50 % of episodes (robust to outliers); the CI is a
@@ -109,14 +110,17 @@ def run_episode(env: CEPSEnv, policy: Policy, seed: int) -> dict:
 
 
 def make_policy(method: str) -> Policy:
-    if method.endswith(".pt"):
-        return LearnedPolicy(method)
+    path, _, mode = method.partition(":")
+    if path.endswith(".pt"):
+        return LearnedPolicy(path, greedy=(mode != "sample"))
     return METHODS[method]()
 
 
 def evaluate(method: str, seeds: int, cfg: CEPSConfig | None = None, out_dir: str = "results") -> dict:
     env, policy = CEPSEnv(cfg), make_policy(method)
-    method = Path(method).parent.name + "_" + Path(method).stem if method.endswith(".pt") else method
+    if ".pt" in method:
+        path, _, mode = method.partition(":")
+        method = f"{Path(path).parent.name}_{Path(path).stem}_{mode or 'greedy'}"
     t0 = time.perf_counter()
     episodes = [run_episode(env, policy, 1000 + s) for s in range(seeds)]     # held-out seeds
     agg = {"method": method, "episodes": seeds, "wall_s": round(time.perf_counter() - t0, 1)}

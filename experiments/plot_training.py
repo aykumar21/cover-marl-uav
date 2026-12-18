@@ -14,8 +14,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-REFS = {"return": [(-443, "SSP"), (-412.5, "Auction")], "confirmed_rate": [(0.42, "SSP"), (0.47, "Auction")],
-        "crit_verified_aoi_s": [(531, "SSP"), (479, "Auction")]}  # 30-seed IQMs, docs/design_notes/baselines.md
+# 30-seed IQMs of the baselines (docs/design_notes/baselines.md); returns under the current reward
+# (focused verified term, r_conf = 20). Trial 1 used the earlier reward (SSP -443, auction -413).
+REFS = {"return": [(-433, "SSP"), (-373, "Auction")], "confirmed_rate": [(0.42, "SSP"), (0.47, "Auction")],
+        "crit_verified_aoi_s": [(531, "SSP"), (479, "Auction")]}
 PANELS = [("return", "Episode return (higher = better)", None), ("l1_duty", "L1 duty", 0.05),
           ("forced_returns", "Forced returns / episode", 0.0), ("confirmed_rate", "Confirmed-event rate", None),
           ("crit_verified_aoi_s", "Critical-zone verified AoI (s)", None), ("entropy", "Policy entropy", None)]
@@ -26,7 +28,10 @@ def smooth(x: np.ndarray, w: int = 10) -> np.ndarray:
     return np.array([x[max(0, i - w + 1):i + 1].mean() for i in range(len(x))])   # trailing mean, no edge padding
 
 
-def main(log: str = "runs/trial/log.jsonl", out: str = "docs/trial_training_curves.png") -> None:
+def main(log: str = "runs/trial/log.jsonl", out: str = "docs/trial_training_curves.png", refs: str = "current") -> None:
+    global REFS
+    if refs == "trial1":
+        REFS = dict(REFS, **{"return": [(-443, "SSP"), (-412.5, "Auction")]})
     rows = [json.loads(line) for line in open(log)]
     ep = np.array([r["episodes"] for r in rows])
     fig, ax = plt.subplots(2, 3, figsize=(13, 6.5))

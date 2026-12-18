@@ -43,6 +43,7 @@ class TrainConfig:
     eta_bat: float = 1.0               # dual step sizes
     eta_cmp: float = 5.0
     lambda_max: float = 10.0
+    constraints: str = "bat,cmp"       # which multipliers are learned; others stay 0 (ablations)
     seed: int = 0
     train_seed_offset: int = 0         # env seeds 0.. for training; evaluation uses 1000+
     log_every: int = 1
@@ -198,8 +199,11 @@ class MAPPOLagrangian:
         tc, cfg = self.tc, self.cfg
         j_bat = np.mean([s["forced_returns"] for s in summaries]) / self.env.n_agents
         j_cmp = np.mean([s["l1_duty"] for s in summaries])
-        self.lam[0] = np.clip(self.lam[0] + tc.eta_bat * (j_bat - 0.0), 0, tc.lambda_max)
-        self.lam[1] = np.clip(self.lam[1] + tc.eta_cmp * (j_cmp - cfg.cmp_budget), 0, tc.lambda_max)
+        active = tc.constraints.split(",")
+        if "bat" in active:
+            self.lam[0] = np.clip(self.lam[0] + tc.eta_bat * (j_bat - 0.0), 0, tc.lambda_max)
+        if "cmp" in active:
+            self.lam[1] = np.clip(self.lam[1] + tc.eta_cmp * (j_cmp - cfg.cmp_budget), 0, tc.lambda_max)
 
     # --- loop ----------------------------------------------------------------------
     def train_iteration(self, it: int) -> dict:

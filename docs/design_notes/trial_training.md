@@ -31,3 +31,39 @@ Run: 240 iterations × 8 episodes = 1,920 episodes, 454,821 decisions, 22 min on
 - Observation: add the energy margin to the forced-return threshold and time to home as explicit features; optionally a shaped penalty that rises as the margin shrinks.
 - Evaluate both greedy and sampled policies.
 - Domain-randomised detection curves from the start (perception Track B).
+
+
+---
+
+# Trial 2 (same budget: 240 × 8 episodes, 22 min)
+
+Changes after trial 1:
+1. **Reward**: verified term weighted by m_c (1 on critical or alarmed cells, `verified_quiet_weight` = 0.1 elsewhere), each age term normalised by its own weight sum; `conf_reward` 5 → 20. With `verified_quiet_weight = 1` the proposal's original formula is recovered (test).
+2. **Observation**: own state + energy margin before the reserve rule fires (0 exactly at the trigger) + time to home (obs 940, state 8030).
+3. **Evaluation**: greedy and sampled policies.
+4. **Domain randomisation** during training: L0/L1 p50 × U(0.75, 1.25), false-alarm × logU(1/2, 2), own RNG stream so the rest of the episode is unchanged.
+
+Baseline returns under the new reward (behaviour unchanged): auction −373, lawnmower −380, random −408, SSP −433.
+
+![trial 2](../trial2_training_curves.png)
+
+| 30 held-out seeds (IQM) | Trial 1 greedy | Trial 2 greedy | Trial 2 sampled | SSP |
+|---|---|---|---|---|
+| confirmed rate | 0.00 | 0.12 | 0.29 | **0.42** |
+| missed-event rate | 0.99 | 0.75 | 0.47 | **0.36** |
+| screened AoI (s) | 167 | 139 | **125** | 202 |
+| critical verified AoI (s) | 551 | 538 | **531** | 531 |
+| L1 duty (budget 0.05) | 0.01 | 0.04 | 0.07 | 0.03 |
+| forced returns / episode | 0.50 | 0.44 | 0.56 | **0** |
+
+Reading: the reward fixes work in the intended direction (confirmations up, screening best of all methods, return still rising at the end: −460 → −395, above SSP), but confirmations oscillate with λ_cmp (dual step too large) and forced returns did not move.
+
+## Diagnosis of the battery constraint
+- Ablation with the battery multiplier off (`constraints=cmp`, 120 iterations): forced returns identical (0.48–0.61 vs 0.49–0.56), return slightly worse. The multiplier neither helped nor diluted the reward.
+- Trained actor, 20 held-out episodes: RETURN_HOME offered in 1,608 decisions, chosen **once**; P(RETURN) ≤ 0.001 even at margin ≤ 0.02.
+- Cause: **exploration collapse.** Early, a near-random policy picks RETURN ~1/14 of the time whenever it is offered (≤ 50 % charge); most such trips are premature (> 2 min away) while λ_bat ≈ 0, so RETURN gets a strongly negative advantage and its probability goes to ~0 before the battery cost matters. Later the action is never sampled, so its value is never re-learned.
+- Where UAVs are caught: the macro running at forced returns was VERIFY_0 in 19 of 42 cases, i.e. a long trip started with too little energy.
+
+## Proposed fixes for trial 3
+1. Offer RETURN_HOME only inside an energy band (margin ≤ ~0.08 instead of charge ≤ 50 %): no premature trips to learn from, and when offered it is nearly always the right choice. The learnable part of the battery constraint is then "do not start a long VERIFY with a thin margin".
+2. Dual step for the compute multiplier 5 → 1 (or a PID Lagrangian) to damp the oscillation.

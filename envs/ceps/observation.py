@@ -2,7 +2,8 @@
 
 Actor observation for UAV i, a flat float32 vector of four parts:
 
-  own (8)        x, y, h, speed, battery, mode one-hot (mission/returning/swapping)
+  own (10)       x, y, h, speed, battery, mode one-hot (mission/returning/swapping),
+                 energy margin before the reserve rule forces a return, time to home
   local (K*K*6)  egocentric window from i's belief, K = obs_window_cells:
                  screened age, verified age, alarm, repeated alarm,
                  zone weight, valid cell
@@ -25,18 +26,32 @@ import numpy as np
 
 from .comms import NEVER, Belief
 from .config import CEPSConfig
+from .energy import capacity_j, return_energy_j
 from .site import SiteMap
 
 MODES = ("mission", "returning", "swapping")
-OWN_DIM = 5 + len(MODES)
+OWN_DIM = 5 + len(MODES) + 2
+HOME_TIME_SCALE_S = 60.0
 TEAM_DIM = 6
 LOCAL_CHANNELS = 6
 
 
-def own_features(x, y, h, speed, soc, mode, cfg: CEPSConfig) -> np.ndarray:
+def own_features(x, y, h, speed, soc, mode, cfg: CEPSConfig, site: SiteMap) -> np.ndarray:
+    """Own state. The last two make the battery constraint learnable without the
+    actor having to rebuild the reserve rule from SoC and position:
+      margin  = (E - E_force) / capacity, E_force = reserve + return_margin * E_return
+                (the reserve rule fires at margin <= 0)
+      t_home  = cruise time home / 60 s"""
     onehot = [float(mode == m) for m in MODES]
+    r, c = site.home_cell
+    hx, hy = (c + 0.5) * site.cell_size_m, (r + 0.5) * site.cell_size_m
+    dist = float(np.hypot(x - hx, y - hy))
+    cap = capacity_j(cfg)
+    e_force = cfg.reserve_frac * cap + cfg.return_margin * return_energy_j(dist, h, cfg)
+    margin = float(np.clip((soc * cap - e_force) / cap, -1.0, 1.0))
+    t_home = min(dist / cfg.cruise_speed_mps / HOME_TIME_SCALE_S, 1.0)
     return np.array([x / cfg.site_size_m, y / cfg.site_size_m, h / cfg.screen_altitude_m,
-                     speed / cfg.cruise_speed_mps, soc, *onehot], dtype=np.float32)
+                     speed / cfg.cruise_speed_mps, soc, *onehot, margin, t_home], dtype=np.float32)
 
 
 def obs_dim(cfg: CEPSConfig) -> int:
@@ -85,7 +100,7 @@ def actor_obs(i: int, belief: Belief, site: SiteMap, cfg: CEPSConfig, t: int,
             continue
         mates += [(xj - x) / cfg.site_size_m, (yj - y) / cfg.site_size_m, hj / cfg.screen_altitude_m,
                   socj, stale, float(tj == t)]
-    out = np.concatenate([own_features(x, y, h, speed, soc, mode, cfg), window.ravel(),
+    out = np.concatenate([own_features(x, y, h, speed, soc, mode, cfg, site), window.ravel(),
                           summary.ravel(), np.asarray(mates)]).astype(np.float32)
     assert out.size == obs_dim(cfg)
     return out

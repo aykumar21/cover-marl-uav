@@ -55,13 +55,19 @@ class CEPSConfig:
     return_allowed_soc: float = 0.5     # TBD: RETURN_HOME only offered at or below this charge
 
     # --- objective (proposal, Sec. 5) ---------------------------------------
-    conf_reward: float = 5.0           # TBD: r_conf per confirmed true event (x zone weight / max weight)
+    conf_reward: float = 20.0          # TBD: r_conf per confirmed true event (x zone weight / max weight);
+                                        #   raised from 5 after the first CPU trial (verifying did not pay)
+    verified_quiet_weight: float = 0.1  # TBD: weight of verified age on cells that are neither critical
+                                        #   (top zone weight) nor alarmed; 1.0 = original uniform term
     cmp_budget: float = 0.05            # TBD(Phase 1): b_cmp, allowed share of time running L1
                                         #   (L1 runs whenever h <= h_v); placeholder until the
                                         #   Jetson's power/thermal limit is measured
     gamma: float = 0.995                # TBD: per-second discount (~200 s horizon)
     redundant_window_s: float = 60.0    # a look at a cell verified less than this ago is redundant
-    random_start: bool = True           # UAVs start at random flyable cells at 60 m (mid-operation)
+    random_start: bool = True
+    randomize_detection: bool = False   # training: per-episode perturbation of the P_d curves and
+    dr_p50_frac: float = 0.25           #   false-alarm rate (domain randomisation, H4): p50 x U(1 +- 0.25),
+    dr_false_alarm_factor: float = 2.0  #   false alarm x logU(1/2, 2)           # UAVs start at random flyable cells at 60 m (mid-operation)
     beta: float = 0.3                   # TBD: screened vs verified trade-off
     kappa: float = 2.0                  # TBD: alarm escalation factor
     age_cap_s: float = 600.0            # A_max for normalised ages
@@ -137,6 +143,8 @@ class CEPSConfig:
             raise ValueError("need reserve_frac < return_allowed_soc <= 1")
         if not 0.0 < self.gamma <= 1.0 or not 0.0 <= self.cmp_budget <= 1.0:
             raise ValueError("need gamma in (0, 1] and cmp_budget in [0, 1]")
+        if not 0.0 <= self.verified_quiet_weight <= 1.0:
+            raise ValueError("verified_quiet_weight must be in [0, 1]")
         if not self.zones:
             raise ValueError("at least one zone is required")
 

@@ -10,10 +10,15 @@ the scripted viewer) sets their plans; `tick()` then
   5. exchanges beliefs over the radio links,
   6. returns this tick's team reward and constraint costs.
 
-Reward (proposal, Sec. 5):
-    r_t = - sum_c w_c (beta * As_c + (1 - beta)(1 + kappa * alarm_c) * Av_c) / sum_c w_c
+Reward (proposal, Sec. 5, with the verified term focused after the first trial):
+    r_t = - beta       * sum_c w_c As_c / sum_c w_c
+          - (1 - beta) * sum_c w_c m_c (1 + kappa * alarm_c) Av_c / sum_c w_c m_c
           + conf_reward * sum_{confirmed true events e} w_e / w_max
-with As, Av the ages normalised by A_max (so the age part lies in [-(beta + (1-beta)(1+kappa)), 0]).
+with As, Av the ages normalised by A_max, and m_c = 1 on critical (top-weight) or alarmed
+cells, verified_quiet_weight elsewhere: verified freshness counts where a threat is
+plausible. Each term is normalised by its own weight sum, so the age part lies in
+[-(beta + (1-beta)(1+kappa)), 0]. With verified_quiet_weight = 1 this is the proposal's
+original formula.
 Costs per UAV per tick (constraints of MAPPO-Lagrangian):
     bat = 1 on the tick the reserve rule takes over (a forced return: the policy
           did not choose RETURN_HOME in time). Feasible at 0: returning a little
@@ -26,7 +31,7 @@ Seconds airborne below the reserve are still counted as a metric (should stay 0)
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -41,11 +46,33 @@ from .site import SiteMap, build_primary_site
 from .uav import UAV
 
 
+def verified_focus(aoi: AoIState, site: SiteMap, cfg: CEPSConfig) -> np.ndarray:
+    """m_c: 1 on critical or alarmed cells, verified_quiet_weight elsewhere."""
+    w = site.weight
+    focus = (w >= w.max()) | aoi.alarm
+    return np.where(focus, 1.0, cfg.verified_quiet_weight)
+
+
 def age_penalty(aoi: AoIState, site: SiteMap, cfg: CEPSConfig) -> float:
     a_s, a_v = aoi.normalised()
-    per_cell = cfg.beta * a_s + (1.0 - cfg.beta) * (1.0 + cfg.kappa * aoi.alarm) * a_v
     w = site.weight
-    return float((w * per_cell).sum() / w.sum())
+    wm = w * verified_focus(aoi, site, cfg)
+    screened = (w * a_s).sum() / w.sum()
+    verified = (wm * (1.0 + cfg.kappa * aoi.alarm) * a_v).sum() / wm.sum()
+    return float(cfg.beta * screened + (1.0 - cfg.beta) * verified)
+
+
+def randomized_detection(cfg: CEPSConfig, seed: int) -> CEPSConfig:
+    """Per-episode detection parameters for domain randomisation (own RNG stream,
+    so the episode's events, ages and batteries stay the same as without it)."""
+    r = np.random.default_rng([seed, 0xD3])
+    f = cfg.dr_p50_frac
+    fa = cfg.dr_false_alarm_factor
+    return replace(cfg,
+                   l0_p50_px=cfg.l0_p50_px * r.uniform(1 - f, 1 + f),
+                   l1_p50_px=cfg.l1_p50_px * r.uniform(1 - f, 1 + f),
+                   l0_false_alarm=cfg.l0_false_alarm * float(np.exp(r.uniform(-np.log(fa), np.log(fa)))),
+                   randomize_detection=False)
 
 
 @dataclass
@@ -79,7 +106,10 @@ class Metrics:
 
 class CEPSSim:
     def __init__(self, cfg: CEPSConfig | None = None, seed: int = 0, uavs: list[UAV] | None = None):
-        self.cfg = cfg = cfg or CEPSConfig()
+        cfg = cfg or CEPSConfig()
+        if cfg.randomize_detection:
+            cfg = randomized_detection(cfg, seed)
+        self.cfg = cfg
         self.rng = rng = np.random.default_rng(seed)
         self.site = build_primary_site(cfg)
         self.aoi = AoIState.initial(self.site, cfg, rng)
@@ -196,7 +226,7 @@ class CEPSSim:
         return actor_obs(i, self.beliefs[i], self.site, self.cfg, max(self.t - 1, 0), d.speed, d.mode)
 
     def state(self) -> np.ndarray:
-        own = [own_features(d.x, d.y, d.h, d.speed, d.battery.soc, d.mode, self.cfg) for d in self.uavs]
+        own = [own_features(d.x, d.y, d.h, d.speed, d.battery.soc, d.mode, self.cfg, self.site) for d in self.uavs]
         a = self.aoi
         return global_state(a.screened_age, a.verified_age, a.alarm, self.events.active_mask(max(self.t - 1, 0)),
                             self.site, self.cfg, own)
