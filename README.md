@@ -1,6 +1,5 @@
 # CoVeR — Cooperative Coverage–Verification Scheduling for Edge-AI UAV Teams
 
-Master's thesis code, National Chung Cheng University (advisor: Dr. Pao-Ann Hsiung).
 
 A team of energy-constrained UAVs learns **who should look closer, where, and when**. Each UAV can either screen an area cheaply (L0: high, fast, lightweight model) or verify it reliably (L1: low, slow, hovering, heavy detector on Jetson Orin). CoVeR is a constrained MAPPO policy that schedules coverage and verification under battery and compute budgets, using perception costs measured on real hardware.
 
