@@ -9,7 +9,8 @@ Three panels per frame:
 
 The demo: UAV-1 and UAV-2 sweep lawnmower lanes at 60 m (L0 screening);
 UAV-3 is a simple responder that flies to the nearest alarm, descends to 20 m,
-hovers to verify (L1) and climbs back. Every drone has a battery; when the
+hovers to verify (L1) and climbs back. It only knows alarms that reached it by
+radio (150 m, relayed drone to drone). Every drone has a battery; when the
 reserve rule fires it flies home, lands, swaps the battery and resumes. It exists to check the environment
 pieces visually, not as a baseline.
 
@@ -25,10 +26,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from envs.ceps.aoi import AoIState, footprint_half_width_m, footprint_mask, l1_valid
+from envs.ceps.comms import Belief, gossip, links
 from envs.ceps.config import CEPSConfig
 from envs.ceps.detection import screen, verify
 from envs.ceps.energy import Battery, compute_power_w, propulsion_power_w
 from envs.ceps.events import EventProcess
+from envs.ceps.observation import actor_obs, global_state, own_features
 from envs.ceps.site import NO_FLY, ZONE_COLOURS, build_primary_site
 
 PANEL = 300          # pixels per panel side
@@ -156,10 +159,14 @@ def grid_panel(rgb_grid: np.ndarray) -> Image.Image:
     return Image.fromarray(rgb_grid).resize((PANEL, PANEL), Image.NEAREST)
 
 
-def render(site, aoi, drones, cfg, t, events, false_alarms) -> Image.Image:
+def render(site, aoi, drones, cfg, t, events, false_alarms, adj=None) -> Image.Image:
     s = PANEL / cfg.site_size_m
     zones = grid_panel(ZONE_COLOURS[site.zone])
     draw = ImageDraw.Draw(zones)
+    if adj is not None:                                  # radio links in range this step
+        for i, j in zip(*np.nonzero(np.triu(adj))):
+            a, b = drones[i], drones[j]
+            draw.line([a.x * s, a.y * s, b.x * s, b.y * s], fill=(90, 110, 200), width=1)
     c = cfg.cell_size_m * s
     for r, col in zip(*np.nonzero(false_alarms & aoi.alarm)):
         draw.rectangle([col * c, r * c, (col + 1) * c, (r + 1) * c], outline=(242, 165, 65), width=2)
@@ -202,9 +209,9 @@ def render(site, aoi, drones, cfg, t, events, false_alarms) -> Image.Image:
     return frame
 
 
-def run_episode(steps: int, seed: int = 0, render_every: int = 0):
+def run_episode(steps: int, seed: int = 0, render_every: int = 0, cfg: CEPSConfig | None = None):
     """Scripted episode. Returns (event summary, frames)."""
-    cfg = CEPSConfig()
+    cfg = cfg or CEPSConfig()
     rng = np.random.default_rng(seed)
     site = build_primary_site(cfg)
     aoi = AoIState.initial(site, cfg, rng)
@@ -216,18 +223,20 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0):
     hx, hy = (c0 + 0.5) * cfg.cell_size_m, (r0 + 0.5) * cfg.cell_size_m
     energy = {"l0_kj": 0.0, "l1_kj": 0.0, "transit_kj": 0.0}
     returns, reserve_steps = 0, 0
+    beliefs = [Belief.from_truth(aoi, len(drones)) for _ in drones]
     false_seen = np.zeros_like(aoi.alarm)
     n_false = 0
+    belief_err, alarm_known, adj = [], [], None
     frames = []
     for t in range(steps):
         events.step(t)
-        assign_responder(drones[2], aoi.alarm, cfg.cell_size_m)
+        assign_responder(drones[2], beliefs[2].alarm(), cfg.cell_size_m)   # acts on its own belief
         active = events.active_mask(t)
         screened = np.zeros_like(aoi.alarm)
         verified = np.zeros_like(aoi.alarm)
         new_alarms = np.zeros_like(aoi.alarm)
         confirmed = np.zeros_like(aoi.alarm)
-        for d in drones:
+        for i, d in enumerate(drones):
             d.update_mode(cfg)
             if d.mode == "mission" and d.battery.must_return(float(np.hypot(d.x - hx, d.y - hy)), d.h, cfg):
                 d.go_home(hx, hy)
@@ -240,18 +249,22 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0):
                 key = "l1_kj" if valid else ("transit_kj" if d.mode == "returning" else "l0_kj")
                 energy[key] += used
                 reserve_steps += d.battery.below_reserve(cfg) and d.h > 1.0
+            beliefs[i].report_self(i, t, d.x, d.y, d.h, d.battery.soc)
             if not d.sensing:
                 continue
             fp = footprint_mask(site, d.x, d.y, d.h, cfg.camera_half_fov_deg)
+            none = np.zeros_like(fp)
             if valid:
                 verified |= fp
                 confirmed |= verify(fp, active, d.h, d.speed, cfg, rng)
+                beliefs[i].observe(t, none, fp, none)
             else:
                 screened |= fp
                 hits, false = screen(fp, active, d.h, d.speed, cfg, rng)
                 new_alarms |= hits | false
                 false_seen |= false
                 n_false += int((false & ~aoi.alarm).sum())
+                beliefs[i].observe(t, fp, none, hits | false)
         for e in events.events:
             if e.active(t):
                 if new_alarms[e.row, e.col] and e.t_screened is None:
@@ -262,13 +275,27 @@ def run_episode(steps: int, seed: int = 0, render_every: int = 0):
         aoi.step(screened, verified)          # valid looks clear alarms ...
         aoi.raise_alarms(new_alarms & ~verified)   # ... then this step's L0 hits raise new ones
         false_seen &= aoi.alarm
+        positions = np.array([(d.x, d.y, d.h) for d in drones])
+        adj = links(positions, cfg.comm_range_m, cfg.comm_drop_prob, rng)
+        gossip(beliefs, adj)
+        fly = site.flyable
+        belief_err.append(np.mean([np.abs(b.ages(t)[0] - aoi.screened_age)[fly].mean() for b in beliefs]))
+        if aoi.alarm.any():
+            alarm_known.append((beliefs[2].alarm() & aoi.alarm).sum() / aoi.alarm.sum())
         if render_every and t % render_every == 0:
-            frames.append(render(site, aoi, drones, cfg, t, events, false_seen))
+            frames.append(render(site, aoi, drones, cfg, t, events, false_seen, adj))
     summary = events.summary(steps)
     summary["false_alarms"] = n_false
     summary["energy_kj"] = {k: round(v, 1) for k, v in energy.items()}
     summary["returns_home"] = returns
     summary["steps_below_reserve"] = int(reserve_steps)
+    summary["belief_error_s"] = round(float(np.mean(belief_err)) * cfg.sim_dt_s, 1)
+    summary["responder_knows_alarms"] = round(float(np.mean(alarm_known)), 2) if alarm_known else None
+    obs = [actor_obs(i, beliefs[i], site, cfg, steps - 1, d.speed, d.mode) for i, d in enumerate(drones)]
+    own = [own_features(d.x, d.y, d.h, d.speed, d.battery.soc, d.mode, cfg) for d in drones]
+    state = global_state(aoi.screened_age, aoi.verified_age, aoi.alarm, events.active_mask(steps - 1),
+                         site, cfg, own)
+    summary["obs_dim"], summary["state_dim"] = obs[0].size, state.size
     return summary, frames
 
 

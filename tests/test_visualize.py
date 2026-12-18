@@ -47,3 +47,8 @@ def test_low_battery_drone_returns_swaps_and_resumes():
         modes.append(d.mode)
     assert "swapping" in modes and modes[-1] == "mission"
     assert d.battery.soc == 1.0 and d.loop
+
+
+def test_unlimited_radio_means_beliefs_equal_truth():
+    s, _ = run_episode(200, seed=0, cfg=CEPSConfig(comm_range_m=1e6))
+    assert s["belief_error_s"] == 0.0 and s["responder_knows_alarms"] in (None, 1.0)

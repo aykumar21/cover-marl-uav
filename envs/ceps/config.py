@@ -58,6 +58,11 @@ class CEPSConfig:
 
     # --- communication ------------------------------------------------------
     comm_range_m: float = 150.0         # TBD: range-limited messages
+    comm_drop_prob: float = 0.0         # TBD: chance a link fails in a given step
+
+    # --- observations (see docs/design_notes/observations.md) ---------------
+    obs_window_cells: int = 11          # local egocentric window, 110 m (> 84 m screening footprint)
+    obs_coarse_blocks: int = 8          # coarse whole-site summary, 8 x 8 blocks of 50 m
 
     # --- events (intrusions) -------------------------------------------------
     event_rate_per_s: float = 0.01      # TBD: ~6 new events per 10-min episode, site-wide
@@ -110,6 +115,12 @@ class CEPSConfig:
             raise ValueError("need 0 <= reserve_frac < init_soc_min <= init_soc_max <= 1")
         if self.return_margin < 1.0 or self.cruise_speed_mps <= 0 or self.climb_speed_mps <= 0:
             raise ValueError("return_margin must be >= 1 and speeds positive")
+        if self.obs_window_cells < 1 or self.obs_window_cells % 2 == 0:
+            raise ValueError("obs_window_cells must be odd and positive")
+        if self.grid_n % self.obs_coarse_blocks != 0:
+            raise ValueError("grid_n must be a multiple of obs_coarse_blocks")
+        if not 0.0 <= self.comm_drop_prob < 1.0:
+            raise ValueError("comm_drop_prob must be in [0, 1)")
         if not self.zones:
             raise ValueError("at least one zone is required")
 
