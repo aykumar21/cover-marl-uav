@@ -1,0 +1,186 @@
+"""CEPS world simulator: advances everything by one sim_dt_s tick.
+
+It does not choose actions. Whoever owns the UAVs (the RL env, a baseline or
+the scripted viewer) sets their plans; `tick()` then
+
+  1. spawns events,
+  2. applies the reserve rule (safety layer), moves each UAV, drains batteries,
+  3. senses: L0 screen (hits + false alarms) or a valid L1 look (confirmations),
+  4. updates the ground truth (ages, alarms, event outcomes) and each UAV's belief,
+  5. exchanges beliefs over the radio links,
+  6. returns this tick's team reward and constraint costs.
+
+Reward (proposal, Sec. 5):
+    r_t = - sum_c w_c (beta * As_c + (1 - beta)(1 + kappa * alarm_c) * Av_c) / sum_c w_c
+          + conf_reward * sum_{confirmed true events e} w_e / w_max
+with As, Av the ages normalised by A_max (so the age part lies in [-(beta + (1-beta)(1+kappa)), 0]).
+Costs per UAV per tick: bat = 1 if airborne below the reserve; cmp = 1 if running L1.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .aoi import AoIState, footprint_mask, l1_valid
+from .comms import Belief, gossip, links
+from .config import CEPSConfig
+from .detection import screen, verify
+from .energy import Battery, compute_power_w, propulsion_power_w
+from .events import EventProcess
+from .observation import actor_obs, global_state, own_features
+from .site import SiteMap, build_primary_site
+from .uav import UAV
+
+
+def age_penalty(aoi: AoIState, site: SiteMap, cfg: CEPSConfig) -> float:
+    a_s, a_v = aoi.normalised()
+    per_cell = cfg.beta * a_s + (1.0 - cfg.beta) * (1.0 + cfg.kappa * aoi.alarm) * a_v
+    w = site.weight
+    return float((w * per_cell).sum() / w.sum())
+
+
+@dataclass
+class TickResult:
+    reward: float
+    age_penalty: float
+    n_confirmed: int
+    cost_bat: np.ndarray          # (N,) 0/1
+    cost_cmp: np.ndarray          # (N,) 0/1
+    adj: np.ndarray               # (N, N) radio links after this tick
+
+
+@dataclass
+class Metrics:
+    energy_kj: dict = field(default_factory=lambda: {"l0_kj": 0.0, "l1_kj": 0.0, "transit_kj": 0.0})
+    returns_home: int = 0
+    steps_below_reserve: int = 0
+    l1_steps: int = 0
+    false_alarms: int = 0
+    belief_err: list = field(default_factory=list)
+    age_penalty: list = field(default_factory=list)
+    rewards: list = field(default_factory=list)
+
+
+class CEPSSim:
+    def __init__(self, cfg: CEPSConfig | None = None, seed: int = 0, uavs: list[UAV] | None = None):
+        self.cfg = cfg = cfg or CEPSConfig()
+        self.rng = rng = np.random.default_rng(seed)
+        self.site = build_primary_site(cfg)
+        self.aoi = AoIState.initial(self.site, cfg, rng)
+        self.events = EventProcess(self.site, cfg, rng)
+        self.uavs = uavs if uavs is not None else self._spawn_uavs()
+        for u in self.uavs:
+            u.battery = Battery.initial(cfg, rng)
+        r0, c0 = self.site.home_cell
+        self.home = ((c0 + 0.5) * cfg.cell_size_m, (r0 + 0.5) * cfg.cell_size_m)
+        self.beliefs = [Belief.from_truth(self.aoi, len(self.uavs)) for _ in self.uavs]
+        self.false_seen = np.zeros_like(self.aoi.alarm)
+        self.adj = np.zeros((len(self.uavs),) * 2, dtype=bool)
+        self.metrics = Metrics()
+        self.t = 0
+
+    def _spawn_uavs(self) -> list[UAV]:
+        cfg, site = self.cfg, self.site
+        if cfg.random_start:
+            cells = np.argwhere(site.flyable)
+            picks = cells[self.rng.choice(len(cells), cfg.n_uavs, replace=False)]
+        else:
+            picks = [site.home_cell] * cfg.n_uavs
+        return [UAV.from_config(f"UAV-{i + 1}", cfg, x=(c + 0.5) * cfg.cell_size_m,
+                                y=(r + 0.5) * cfg.cell_size_m, h=cfg.screen_altitude_m)
+                for i, (r, c) in enumerate(picks)]
+
+    @property
+    def done(self) -> bool:
+        return self.t >= self.cfg.n_steps
+
+    def tick(self) -> TickResult:
+        cfg, site, aoi, rng, t, m = self.cfg, self.site, self.aoi, self.rng, self.t, self.metrics
+        n = len(self.uavs)
+        self.events.step(t)
+        active = self.events.active_mask(t)
+        screened, verified = np.zeros_like(aoi.alarm), np.zeros_like(aoi.alarm)
+        new_alarms, confirmed = np.zeros_like(aoi.alarm), np.zeros_like(aoi.alarm)
+        cost_bat, cost_cmp = np.zeros(n), np.zeros(n)
+        hx, hy = self.home
+        for i, d in enumerate(self.uavs):
+            d.update_mode(cfg)
+            if d.mode == "mission" and d.battery.must_return(float(np.hypot(d.x - hx, d.y - hy)), d.h, cfg):
+                d.go_home(hx, hy)
+                m.returns_home += 1
+            d.step(cfg.sim_dt_s)
+            valid = d.sensing and l1_valid(d.h, d.speed, d.dwell, cfg)
+            if d.mode != "swapping":
+                p = propulsion_power_w(d.speed, d.vz) + compute_power_w("l1" if valid else "l0", cfg)
+                used = d.battery.drain(p, cfg.sim_dt_s) / 1000.0
+                key = "l1_kj" if valid else ("transit_kj" if d.mode == "returning" else "l0_kj")
+                m.energy_kj[key] += used
+                cost_bat[i] = float(d.battery.below_reserve(cfg) and d.h > 1.0)
+            cost_cmp[i] = float(valid)
+            self.beliefs[i].report_self(i, t, d.x, d.y, d.h, d.battery.soc)
+            if not d.sensing:
+                continue
+            fp = footprint_mask(site, d.x, d.y, d.h, cfg.camera_half_fov_deg)
+            none = np.zeros_like(fp)
+            if valid:
+                verified |= fp
+                confirmed |= verify(fp, active, d.h, d.speed, cfg, rng)
+                self.beliefs[i].observe(t, none, fp, none)
+            else:
+                screened |= fp
+                hits, false = screen(fp, active, d.h, d.speed, cfg, rng)
+                new_alarms |= hits | false
+                self.false_seen |= false
+                m.false_alarms += int((false & ~aoi.alarm).sum())
+                self.beliefs[i].observe(t, fp, none, hits | false)
+        conf_bonus, n_conf = 0.0, 0
+        for e in self.events.events:
+            if e.active(t):
+                if new_alarms[e.row, e.col] and e.t_screened is None:
+                    e.t_screened = t
+                if confirmed[e.row, e.col]:
+                    e.t_confirmed = t
+                    e.t_screened = t if e.t_screened is None else e.t_screened
+                    conf_bonus += site.weight[e.row, e.col] / site.weight.max()
+                    n_conf += 1
+        aoi.step(screened, verified)                     # valid looks clear alarms ...
+        aoi.raise_alarms(new_alarms & ~verified)         # ... then this tick's L0 hits raise new ones
+        self.false_seen &= aoi.alarm
+        positions = np.array([(d.x, d.y, d.h) for d in self.uavs])
+        self.adj = links(positions, cfg.comm_range_m, cfg.comm_drop_prob, rng)
+        gossip(self.beliefs, self.adj)
+        pen = age_penalty(aoi, site, cfg)
+        fly = site.flyable
+        m.belief_err.append(np.mean([np.abs(b.ages(t)[0] - aoi.screened_age)[fly].mean() for b in self.beliefs]))
+        m.age_penalty.append(pen)
+        m.steps_below_reserve += int(cost_bat.sum())
+        m.l1_steps += int(cost_cmp.sum())
+        self.t += 1
+        reward = -pen + cfg.conf_reward * conf_bonus
+        m.rewards.append(reward)
+        return TickResult(reward, pen, n_conf, cost_bat, cost_cmp, self.adj)
+
+    # --- views -------------------------------------------------------------------
+    def obs(self, i: int) -> np.ndarray:
+        d = self.uavs[i]
+        return actor_obs(i, self.beliefs[i], self.site, self.cfg, max(self.t - 1, 0), d.speed, d.mode)
+
+    def state(self) -> np.ndarray:
+        own = [own_features(d.x, d.y, d.h, d.speed, d.battery.soc, d.mode, self.cfg) for d in self.uavs]
+        a = self.aoi
+        return global_state(a.screened_age, a.verified_age, a.alarm, self.events.active_mask(max(self.t - 1, 0)),
+                            self.site, self.cfg, own)
+
+    def summary(self) -> dict:
+        m, cfg = self.metrics, self.cfg
+        s = self.events.summary(self.t)
+        s["false_alarms"] = m.false_alarms
+        s["energy_kj"] = {k: round(v, 1) for k, v in m.energy_kj.items()}
+        s["returns_home"] = m.returns_home
+        s["steps_below_reserve"] = m.steps_below_reserve
+        s["l1_duty"] = round(m.l1_steps / max(1, self.t * len(self.uavs)), 3)
+        s["belief_error_s"] = round(float(np.mean(m.belief_err)) * cfg.sim_dt_s, 1) if m.belief_err else None
+        s["mean_age_penalty"] = round(float(np.mean(m.age_penalty)), 4) if m.age_penalty else None
+        return s

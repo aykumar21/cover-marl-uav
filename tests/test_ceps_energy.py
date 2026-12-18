@@ -53,3 +53,7 @@ def test_initial_soc_range():
     rng = np.random.default_rng(0)
     socs = [Battery.initial(CFG, rng).soc for _ in range(200)]
     assert CFG.init_soc_min <= min(socs) and max(socs) <= CFG.init_soc_max
+
+
+def test_return_estimate_includes_climb_from_low_altitude():
+    assert return_energy_j(100.0, 20.0, CFG) > return_energy_j(100.0, 60.0, CFG)

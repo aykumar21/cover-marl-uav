@@ -63,10 +63,14 @@ def capacity_j(cfg: CEPSConfig, p: RotorcraftParams = ZENG2019) -> float:
 
 
 def return_energy_j(dist_m: float, h_m: float, cfg: CEPSConfig, p: RotorcraftParams = ZENG2019) -> float:
-    """Estimated energy to fly home at cruise speed, then descend and land (hover power)."""
+    """Estimated energy to get home like the return plan does: climb to the
+    transit altitude if below it, cruise home, then descend and land (hover power)."""
+    transit = max(h_m, cfg.screen_altitude_m)
+    climb_s = (transit - h_m) / cfg.climb_speed_mps
+    climb = climb_s * (propulsion_power_w(0.0, cfg.climb_speed_mps, p) + cfg.compute_l0_w)
     cruise = dist_m / cfg.cruise_speed_mps * (propulsion_power_w(cfg.cruise_speed_mps, 0.0, p) + cfg.compute_l0_w)
-    descend = h_m / cfg.climb_speed_mps * (propulsion_power_w(0.0, 0.0, p) + cfg.compute_l0_w)
-    return cruise + descend
+    descend = transit / cfg.climb_speed_mps * (propulsion_power_w(0.0, 0.0, p) + cfg.compute_l0_w)
+    return climb + cruise + descend
 
 
 @dataclass

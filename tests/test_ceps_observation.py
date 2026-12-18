@@ -3,7 +3,7 @@ import numpy as np
 from envs.ceps.aoi import AoIState
 from envs.ceps.comms import Belief
 from envs.ceps.config import CEPSConfig
-from envs.ceps.observation import (OWN_DIM, actor_obs, coarse, global_state, local_window, obs_dim,
+from envs.ceps.observation import (actor_obs, coarse, global_state, local_window, obs_dim,
                                    own_features, state_dim)
 from envs.ceps.site import build_primary_site
 

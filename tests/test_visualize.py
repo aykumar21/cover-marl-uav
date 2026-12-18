@@ -2,20 +2,26 @@ import numpy as np
 
 from envs.ceps.aoi import l1_valid
 from envs.ceps.config import CEPSConfig
-from experiments.visualize_episode import assign_responder, main, make_demo_team, run_episode
+from envs.ceps.actions import apply_action
+from envs.ceps.aoi import AoIState
+from envs.ceps.comms import Belief
+from envs.ceps.site import build_primary_site
+from experiments.visualize_episode import main, make_demo_team, responder_choice, run_episode
 
 
 def test_responder_flies_to_alarm_and_makes_valid_look():
     cfg = CEPSConfig()
+    site = build_primary_site(cfg)
     uav3 = make_demo_team()[2]
-    alarm = np.zeros((40, 40), bool); alarm[5, 30] = True
-    assign_responder(uav3, alarm, cfg.cell_size_m)
+    belief = Belief.from_truth(AoIState.initial(site, cfg, np.random.default_rng(0)), 3)
+    belief.last_alarm[5, 20] = 1                     # x 205 m, y 55 m (flyable)
+    apply_action(uav3, responder_choice(uav3, belief, site, cfg), belief, site, cfg)
     valid = 0
     for _ in range(200):
         uav3.step(cfg.sim_dt_s)
         if l1_valid(uav3.h, uav3.speed, uav3.dwell, cfg):
             valid += 1
-            assert abs(uav3.x - 305) < 1 and abs(uav3.y - 55) < 1
+            assert abs(uav3.x - 205) < 1 and abs(uav3.y - 55) < 1
     assert valid > 0 and uav3.idle
 
 

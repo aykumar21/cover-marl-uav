@@ -8,7 +8,7 @@ environment tests replace them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,10 @@ class CEPSConfig:
     n_alarm_slots: int = 3              # VERIFY actions target the k nearest known alarms
 
     # --- objective (proposal, Sec. 5) ---------------------------------------
+    conf_reward: float = 5.0           # TBD: r_conf per confirmed true event (x zone weight / max weight)
+    cmp_budget: float = 0.3             # TBD: b_cmp, allowed mean L1 duty per UAV (share of time)
+    gamma: float = 0.995                # TBD: per-second discount (~200 s horizon)
+    random_start: bool = True           # UAVs start at random flyable cells at 60 m (mid-operation)
     beta: float = 0.3                   # TBD: screened vs verified trade-off
     kappa: float = 2.0                  # TBD: alarm escalation factor
     age_cap_s: float = 600.0            # A_max for normalised ages
@@ -125,6 +129,8 @@ class CEPSConfig:
             raise ValueError("comm_drop_prob must be in [0, 1)")
         if self.verify_hover_s < self.dwell_s or self.n_alarm_slots < 1:
             raise ValueError("need verify_hover_s >= dwell_s and n_alarm_slots >= 1")
+        if not 0.0 < self.gamma <= 1.0 or not 0.0 <= self.cmp_budget <= 1.0:
+            raise ValueError("need gamma in (0, 1] and cmp_budget in [0, 1]")
         if not self.zones:
             raise ValueError("at least one zone is required")
 
