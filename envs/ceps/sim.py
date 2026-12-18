@@ -14,7 +14,14 @@ Reward (proposal, Sec. 5):
     r_t = - sum_c w_c (beta * As_c + (1 - beta)(1 + kappa * alarm_c) * Av_c) / sum_c w_c
           + conf_reward * sum_{confirmed true events e} w_e / w_max
 with As, Av the ages normalised by A_max (so the age part lies in [-(beta + (1-beta)(1+kappa)), 0]).
-Costs per UAV per tick: bat = 1 if airborne below the reserve; cmp = 1 if running L1.
+Costs per UAV per tick (constraints of MAPPO-Lagrangian):
+    bat = 1 on the tick the reserve rule takes over (a forced return: the policy
+          did not choose RETURN_HOME in time). Feasible at 0: returning a little
+          earlier always avoids it.
+    cmp = 1 while L1 runs, i.e. whenever the UAV is airborne at or below h_v
+          (YOLO runs during the low part of the descent and climb too, not only
+          on valid frames). The Jetson draws L1 power for the same seconds.
+Seconds airborne below the reserve are still counted as a metric (should stay 0).
 """
 
 from __future__ import annotations
@@ -54,7 +61,7 @@ class TickResult:
 @dataclass
 class Metrics:
     energy_kj: dict = field(default_factory=lambda: {"l0_kj": 0.0, "l1_kj": 0.0, "transit_kj": 0.0})
-    returns_home: int = 0
+    forced_returns: int = 0
     steps_below_reserve: int = 0
     l1_steps: int = 0
     false_alarms: int = 0
@@ -108,17 +115,19 @@ class CEPSSim:
         for i, d in enumerate(self.uavs):
             d.update_mode(cfg)
             if d.mode == "mission" and d.battery.must_return(float(np.hypot(d.x - hx, d.y - hy)), d.h, cfg):
-                d.go_home(hx, hy)
-                m.returns_home += 1
+                d.go_home(hx, hy)                        # shield intervention
+                m.forced_returns += 1
+                cost_bat[i] = 1.0
             d.step(cfg.sim_dt_s)
             valid = d.sensing and l1_valid(d.h, d.speed, d.dwell, cfg)
+            l1_on = d.sensing and d.h <= cfg.h_v_m
             if d.mode != "swapping":
-                p = propulsion_power_w(d.speed, d.vz) + compute_power_w("l1" if valid else "l0", cfg)
+                p = propulsion_power_w(d.speed, d.vz) + compute_power_w("l1" if l1_on else "l0", cfg)
                 used = d.battery.drain(p, cfg.sim_dt_s) / 1000.0
-                key = "l1_kj" if valid else ("transit_kj" if d.mode == "returning" else "l0_kj")
+                key = "l1_kj" if l1_on else ("transit_kj" if d.mode == "returning" else "l0_kj")
                 m.energy_kj[key] += used
-                cost_bat[i] = float(d.battery.below_reserve(cfg) and d.h > 1.0)
-            cost_cmp[i] = float(valid)
+                m.steps_below_reserve += int(d.battery.below_reserve(cfg) and d.h > 1.0)
+            cost_cmp[i] = float(l1_on)
             self.beliefs[i].report_self(i, t, d.x, d.y, d.h, d.battery.soc)
             if not d.sensing:
                 continue
@@ -155,7 +164,6 @@ class CEPSSim:
         fly = site.flyable
         m.belief_err.append(np.mean([np.abs(b.ages(t)[0] - aoi.screened_age)[fly].mean() for b in self.beliefs]))
         m.age_penalty.append(pen)
-        m.steps_below_reserve += int(cost_bat.sum())
         m.l1_steps += int(cost_cmp.sum())
         self.t += 1
         reward = -pen + cfg.conf_reward * conf_bonus
@@ -178,7 +186,8 @@ class CEPSSim:
         s = self.events.summary(self.t)
         s["false_alarms"] = m.false_alarms
         s["energy_kj"] = {k: round(v, 1) for k, v in m.energy_kj.items()}
-        s["returns_home"] = m.returns_home
+        s["returns_home"] = sum(u.trips_home for u in self.uavs)    # forced + chosen
+        s["forced_returns"] = m.forced_returns
         s["steps_below_reserve"] = m.steps_below_reserve
         s["l1_duty"] = round(m.l1_steps / max(1, self.t * len(self.uavs)), 3)
         s["belief_error_s"] = round(float(np.mean(m.belief_err)) * cfg.sim_dt_s, 1) if m.belief_err else None

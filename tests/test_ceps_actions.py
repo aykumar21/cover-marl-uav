@@ -2,16 +2,18 @@ import numpy as np
 import pytest
 
 from envs.ceps.actions import (MOVE, STAY, action_mask, action_names, apply_action, macro_done,
-                               n_actions, nearest_alarms, path_clear)
+                               n_actions, nearest_alarms, path_clear, return_action)
 from envs.ceps.aoi import AoIState, l1_valid
 from envs.ceps.comms import Belief
 from envs.ceps.config import CEPSConfig
+from envs.ceps.energy import Battery, capacity_j
 from envs.ceps.site import build_primary_site
 from envs.ceps.uav import UAV
 
 CFG = CEPSConfig()
 SITE = build_primary_site(CFG)
 VERIFY0 = 1 + 8
+VERIFY = slice(VERIFY0, VERIFY0 + CFG.n_alarm_slots)
 
 
 def _belief(alarms=()):
@@ -30,8 +32,9 @@ def _run(uav, belief, limit=300):
 
 
 def test_action_space():
-    assert n_actions(CFG) == 12 and action_names(CFG)[0] == "STAY"
-    assert action_names(CFG)[MOVE["NE"]] == "MOVE_NE" and action_names(CFG)[-1] == "VERIFY_2"
+    assert n_actions(CFG) == 13 and action_names(CFG)[0] == "STAY"
+    assert action_names(CFG)[MOVE["NE"]] == "MOVE_NE" and action_names(CFG)[11] == "VERIFY_2"
+    assert return_action(CFG) == 12 and action_names(CFG)[12] == "RETURN_HOME"
 
 
 def test_mask_at_corner_and_without_alarms():
@@ -40,7 +43,7 @@ def test_mask_at_corner_and_without_alarms():
     names = [n for n, ok in zip(action_names(CFG), m) if ok]
     assert "STAY" in names and "MOVE_N" in names and "MOVE_E" in names
     assert not any(n in names for n in ("MOVE_S", "MOVE_W", "MOVE_SW", "MOVE_NW", "MOVE_SE"))
-    assert not m[VERIFY0:].any()                                  # no known alarms
+    assert not m[VERIFY].any()                                    # no known alarms
 
 
 def test_mask_blocks_no_fly():
@@ -56,7 +59,7 @@ def test_verify_slots_follow_distance():
     cells = nearest_alarms(b, 50.0, 50.0, SITE, 3)
     assert cells[0] == (5, 5) and len(cells) == 3
     uav = UAV.from_config("u", CFG, x=50.0, y=50.0)
-    assert action_mask(uav, b, SITE, CFG)[VERIFY0:].all()
+    assert action_mask(uav, b, SITE, CFG)[VERIFY].all()
 
 
 def test_move_and_stay_durations():
@@ -113,3 +116,21 @@ def test_random_masked_policy_never_leaves_site_or_enters_no_fly():
             u.step(CFG.sim_dt_s)
             r, c = SITE.cell_of(u.x, u.y)
             assert 0 <= u.x < 400 and 0 <= u.y < 400 and SITE.flyable[r, c]
+
+
+def test_return_home_offered_only_on_low_battery_and_lands_for_swap():
+    cap = capacity_j(CFG)
+    uav = UAV.from_config("u", CFG, x=200.0, y=200.0, battery=Battery(cap, 0.9 * cap))
+    ret = return_action(CFG)
+    assert not action_mask(uav, _belief(), SITE, CFG)[ret]
+    assert not action_mask(UAV.from_config("n", CFG, x=200.0, y=200.0), _belief(), SITE, CFG)[ret]
+    uav.battery.energy_j = 0.4 * cap
+    assert action_mask(uav, _belief(), SITE, CFG)[ret]
+    apply_action(uav, ret, _belief(), SITE, CFG)
+    assert uav.mode == "returning" and not macro_done(uav, _belief())
+    modes = []
+    for _ in range(400):
+        uav.update_mode(CFG)
+        uav.step(CFG.sim_dt_s)
+        modes.append(uav.mode)
+    assert "swapping" in modes and uav.mode == "mission" and uav.battery.soc == 1.0

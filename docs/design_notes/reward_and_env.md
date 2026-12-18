@@ -9,12 +9,25 @@ r_t = − Σ_c w_c [β·Ãˢ_c + (1−β)(1 + κ·α_c)·Ãᵛ_c] / Σ_c w_c  + 
 - False alarms are not penalised directly: a VERIFY on a false alarm costs time and energy and yields no r_conf, which is the trade-off to learn.
 
 ## Constraints (MAPPO-Lagrangian)
-| Cost | Per UAV per second | Constraint |
+| Cost | Per UAV | Constraint |
 |---|---|---|
-| g_bat | 1 if airborne below the 10 % reserve | E[g_bat] ≤ 0 |
-| g_cmp | 1 while running L1 (valid look) | E[g_cmp] ≤ b_cmp = 0.3 (TBD) |
+| g_bat | 1 each time the reserve rule takes over (forced return: the policy did not choose RETURN_HOME in time) | E[g_bat] ≤ 0 |
+| g_cmp | 1 per second L1 runs, i.e. airborne at h ≤ h_v = 25 m | E[g_cmp] ≤ b_cmp = 0.05 (placeholder) |
 
-The reserve rule (Task 5) acts as a safety layer, so g_bat stays at 0 in practice (random policies: 0 s below reserve in 40 episodes after the fix below). Two options for the thesis: keep g_bat as specified (the multiplier then stays inactive, and the rule is the guarantee), or replace it by the number of forced returns, so the policy learns to plan its energy instead of being rescued. Decide when training starts; the proposal already lists shield interventions as a metric.
+Why these definitions (first version had both constraints inactive):
+- *Below-reserve seconds* were always 0 because the reserve rule rescues every time, so a multiplier on them never moves. *Every return* cannot be the cost either: a UAV starting at 35 % must go home within 10 min whatever it does, so E[g] ≤ 0 would be infeasible and the multiplier would grow without bound. Counting only **interventions** is feasible (returning a bit earlier always avoids it) and makes the policy plan its energy. This is the shield-with-intervention-cost pattern from safe RL; the count is also the proposal's "shield interventions" metric.
+- *Valid L1 frames only* gave at most 9 % duty even for an always-verify policy, below the old 30 % budget. L1 actually runs whenever the UAV is low (YOLO is already on during the low part of the descent and climb), so g_cmp and the Jetson's L1 power now both use h ≤ h_v.
+
+Measured (20 episodes each):
+
+| Policy | L1 duty | Forced returns / episode | Chosen returns / episode |
+|---|---|---|---|
+| random, 13 actions | 0.11 | 0 | 2.3 |
+| random, never RETURN | 0.11 | 0.75 | 0 |
+| always verify, never RETURN | 0.17 | 0.85 | 0 |
+| always verify, RETURN when offered | 0.15 | 0 | 2.7 |
+
+b_cmp = 0.05 allows ~30 s of L1 per UAV per episode, i.e. about three close looks, against ~20 false alarms and ~6 events: the team must choose which alarms to look at. 0.05 is a placeholder; Phase 1 sets it from the Jetson's measured power/thermal limit. Seconds below the reserve are still logged and stay 0.
 
 ## Semi-MDP interface
 - Agents decide asynchronously, only when their macro-action ends (MacDec-POMDP). `step(actions)` uses the entries of ready agents, then advances 1 s ticks until someone is ready again or the episode ends.

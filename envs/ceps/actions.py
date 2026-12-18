@@ -6,6 +6,9 @@ current one ends).
                        (N, NE, E, SE, S, SW, W, NW) at 60 m
     9..11   VERIFY_k   fly to the k-th nearest alarm in the UAV's *own* belief,
                        descend to 20 m, hover verify_hover_s, climb back to 60 m
+    12      RETURN_HOME fly home, land, swap the battery, take off (voluntary;
+                       the reserve rule forces the same trip if the policy waits
+                       too long, and that intervention is the battery cost g_bat)
 
 The 50 m step matches the coarse observation blocks. All transit is at 60 m, so
 moving always screens; only VERIFY goes low.
@@ -13,6 +16,7 @@ moving always screens; only VERIFY goes low.
 Masks (True = allowed):
   MOVE_d    target inside the site, straight path clear of no-fly cells
   VERIFY_k  at least k+1 known alarms, straight path clear of no-fly cells
+  RETURN    battery at or below return_allowed_soc (no pointless early trips)
   STAY      always allowed; when returning/swapping it is the *only* allowed
             action and is ignored (the reserve rule is in control)
 A UAV that cannot move anywhere can always STAY, so every mask has a True.
@@ -39,11 +43,21 @@ MOVE = {name: 1 + i for i, name in enumerate(DIRECTIONS)}
 
 
 def n_actions(cfg: CEPSConfig) -> int:
-    return 1 + len(DIRECTIONS) + cfg.n_alarm_slots
+    return 1 + len(DIRECTIONS) + cfg.n_alarm_slots + 1
+
+
+def return_action(cfg: CEPSConfig) -> int:
+    return n_actions(cfg) - 1
 
 
 def action_names(cfg: CEPSConfig) -> list[str]:
-    return ["STAY"] + [f"MOVE_{d}" for d in DIRECTIONS] + [f"VERIFY_{k}" for k in range(cfg.n_alarm_slots)]
+    return (["STAY"] + [f"MOVE_{d}" for d in DIRECTIONS] + [f"VERIFY_{k}" for k in range(cfg.n_alarm_slots)]
+            + ["RETURN_HOME"])
+
+
+def home_xy(site: SiteMap) -> tuple[float, float]:
+    r, c = site.home_cell
+    return (c + 0.5) * site.cell_size_m, (r + 0.5) * site.cell_size_m
 
 
 def block_m(cfg: CEPSConfig) -> float:
@@ -87,6 +101,7 @@ def action_mask(uav: UAV, belief: Belief, site: SiteMap, cfg: CEPSConfig) -> np.
     for k, cell in enumerate(nearest_alarms(belief, uav.x, uav.y, site, cfg.n_alarm_slots)):
         tx, ty = _cell_centre(cell, site)
         mask[1 + len(DIRECTIONS) + k] = path_clear(site, uav.x, uav.y, tx, ty)
+    mask[return_action(cfg)] = uav.battery is not None and uav.battery.soc <= cfg.return_allowed_soc
     return mask
 
 
@@ -98,7 +113,10 @@ def apply_action(uav: UAV, action: int, belief: Belief, site: SiteMap, cfg: CEPS
         return                                                  # reserve rule is flying
     h, b = cfg.screen_altitude_m, block_m(cfg)
     uav.macro, uav.macro_target = action, None
-    if action == STAY:
+    if action == return_action(cfg):
+        uav.go_home(*home_xy(site))
+        uav.macro = action
+    elif action == STAY:
         uav.set_plan([(uav.x, uav.y, h, cfg.macro_min_s)])
     elif action <= len(DIRECTIONS):
         dx, dy = list(DIRECTIONS.values())[action - 1]

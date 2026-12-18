@@ -96,3 +96,37 @@ def test_random_policy_respects_reserve():
     env = CEPSEnv()
     for seed in range(5):
         assert _random_episode(env, seed=seed, policy_seed=seed)["steps_below_reserve"] == 0
+
+
+def test_battery_cost_counts_forced_returns_only():
+    env = CEPSEnv(CEPSConfig(gamma=1.0))
+    totals = np.zeros(2)
+
+    def on_step(_, out):
+        _, r, c, tau, done, info = out
+        totals[:] += c[info["ready"]].sum(axis=0)
+
+    s = _random_episode(env, seed=11, policy_seed=0, on_step=on_step)
+    assert totals[0] == s["forced_returns"]                       # one unit per intervention
+    assert totals[1] == env.sim.metrics.l1_steps                  # one unit per second of L1
+
+
+def test_returning_early_avoids_the_battery_cost():
+    """Feasibility of g_bat <= 0: a UAV that goes home when RETURN is first offered
+    is never forced, even from the lowest starting charge."""
+    from envs.ceps.actions import return_action
+    cfg = CEPSConfig(init_soc_min=0.35, init_soc_max=0.36)
+    env = CEPSEnv(cfg)
+    ret = return_action(cfg)
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        obs, info = env.reset(seed)
+        done = False
+        while not done:
+            acts = np.zeros(3, dtype=int)
+            for i in np.flatnonzero(info["ready"]):
+                m = info["mask"][i]
+                acts[i] = ret if m[ret] else rng.choice(np.flatnonzero(m))
+            obs, r, c, tau, done, info = env.step(acts)
+        s = env.summary()
+        assert s["forced_returns"] == 0 and s["returns_home"] >= 3

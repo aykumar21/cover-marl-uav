@@ -52,10 +52,13 @@ class CEPSConfig:
     macro_max_s: float = 10.0
     verify_hover_s: float = 6.0         # TBD: hover at 20 m; >= dwell_s, so ~3 valid L1 frames
     n_alarm_slots: int = 3              # VERIFY actions target the k nearest known alarms
+    return_allowed_soc: float = 0.5     # TBD: RETURN_HOME only offered at or below this charge
 
     # --- objective (proposal, Sec. 5) ---------------------------------------
     conf_reward: float = 5.0           # TBD: r_conf per confirmed true event (x zone weight / max weight)
-    cmp_budget: float = 0.3             # TBD: b_cmp, allowed mean L1 duty per UAV (share of time)
+    cmp_budget: float = 0.05            # TBD(Phase 1): b_cmp, allowed share of time running L1
+                                        #   (L1 runs whenever h <= h_v); placeholder until the
+                                        #   Jetson's power/thermal limit is measured
     gamma: float = 0.995                # TBD: per-second discount (~200 s horizon)
     random_start: bool = True           # UAVs start at random flyable cells at 60 m (mid-operation)
     beta: float = 0.3                   # TBD: screened vs verified trade-off
@@ -129,6 +132,8 @@ class CEPSConfig:
             raise ValueError("comm_drop_prob must be in [0, 1)")
         if self.verify_hover_s < self.dwell_s or self.n_alarm_slots < 1:
             raise ValueError("need verify_hover_s >= dwell_s and n_alarm_slots >= 1")
+        if not self.reserve_frac < self.return_allowed_soc <= 1.0:
+            raise ValueError("need reserve_frac < return_allowed_soc <= 1")
         if not 0.0 < self.gamma <= 1.0 or not 0.0 <= self.cmp_budget <= 1.0:
             raise ValueError("need gamma in (0, 1] and cmp_budget in [0, 1]")
         if not self.zones:

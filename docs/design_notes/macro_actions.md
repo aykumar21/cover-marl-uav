@@ -2,12 +2,13 @@
 
 Code: `envs/ceps/actions.py`, `envs/ceps/uav.py` (kinematics moved out of the viewer so env, viewer and baselines fly the same model).
 
-## Action menu (12 discrete actions)
+## Action menu (13 discrete actions)
 | Id | Action | Plan | Typical duration |
 |---|---|---|---|
 | 0 | STAY | hold at 60 m for 5 s | 5 s |
 | 1–8 | MOVE_N … MOVE_NW | fly to the neighbouring 50 m block at 60 m | 5 s (straight), 8 s (diagonal) |
 | 9–11 | VERIFY_0…2 | fly at 60 m to the k-th nearest alarm in the UAV's own belief, descend to 20 m, hover 6 s, climb to 60 m | ~32 s + transit |
+| 12 | RETURN_HOME | fly home, land, swap battery (120 s), take off | transit + ~140 s |
 
 Why this menu:
 - **50 m steps** match the 8×8 coarse observation blocks, so "where to go" and "what I see" use the same scale.
@@ -18,6 +19,7 @@ Why this menu:
 ## Masks
 - MOVE: target inside the site and straight path clear of no-fly cells.
 - VERIFY_k: at least k+1 known alarms and a clear straight path. An alarm behind a no-fly zone becomes reachable after a MOVE; the policy learns the detour.
+- RETURN_HOME: only at or below 50 % charge (TBD), so exploration does not waste whole minutes on early trips home. If the policy waits too long, the reserve rule forces the same trip and that counts as the battery cost (see reward_and_env.md).
 - STAY is always allowed. While returning or swapping, STAY is the only allowed action and is ignored: the reserve rule (Task 5) is in control.
 
 ## Semi-MDP

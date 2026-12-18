@@ -41,6 +41,7 @@ class UAV:
     look_alt: float = 25.0     # dwell only counts at or below this altitude (h_v)
     macro: int = -1            # current macro-action id (-1: none / scripted)
     macro_target: tuple | None = None   # (row, col) of a VERIFY target
+    trips_home: int = 0        # every go_home(), forced or chosen
 
     @classmethod
     def from_config(cls, name: str, cfg: CEPSConfig, **kw) -> "UAV":
@@ -62,6 +63,7 @@ class UAV:
         return self.mode != "swapping" and self.h > 1.0
 
     def go_home(self, hx: float, hy: float) -> None:
+        self.trips_home += 1
         self.macro_target = None
         self.saved = (self.waypoints, self.wp, self.loop)
         self.waypoints, self.wp, self.loop = [(hx, hy, 60.0, 0.0), (hx, hy, 0.0, 0.0)], 0, False

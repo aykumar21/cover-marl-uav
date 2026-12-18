@@ -40,7 +40,7 @@ def main(episodes: str = "3", seed: str = "0") -> None:
         print(f"episode {ep}: {env.sim.t} s simulated in {dt:.2f} s ({env.sim.t / dt:.0f}x real time), "
               f"{s['decisions']} decisions, age penalty {s['mean_age_penalty']}, "
               f"confirmed {s['confirmed']}/{s['events']}, L1 duty {s['l1_duty']}, "
-              f"below reserve {s['steps_below_reserve']} s")
+              f"forced returns {s['forced_returns']}, chosen {s['returns_home'] - s['forced_returns']}")
 
 
 if __name__ == "__main__":
