@@ -1,0 +1,228 @@
+"""MAPPO-Lagrangian for the asynchronous macro-action CEPS env (CPU-friendly).
+
+Pieces (proposal Sec. 5, "constrained Dec-POMDP, MAPPO-Lagrangian, CTDE"):
+  actor   shared MLP pi(a | o_i), invalid actions masked to -inf
+  critic  centralised MLP on [global state, o_i] with three heads:
+          V_r (reward), V_bat (forced returns), V_cmp (L1 seconds)
+  GAE     semi-MDP: delta_k = R_k + gamma^tau_k V(s_{k+1}) - V(s_k),
+                    A_k = delta_k + gamma^tau_k * lam * A_{k+1}, per agent sequence
+  PPO     clipped surrogate on A = (A_r - l_bat A_bat - l_cmp A_cmp) / (1 + l_bat + l_cmp)
+  dual    l_j <- clip(l_j + eta_j (J_j - d_j), 0, l_max) after every iteration, with
+          J_bat = forced returns per UAV per episode (d = 0) and
+          J_cmp = L1 duty per UAV (d = cmp_budget)
+Episodes end at the 600 s time limit (truncation), so the last value is bootstrapped.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+from envs.ceps.config import CEPSConfig
+from envs.ceps.env import CEPSEnv
+
+
+@dataclass
+class TrainConfig:
+    iterations: int = 150
+    episodes_per_iter: int = 8
+    hidden: int = 256
+    lr_actor: float = 3e-4
+    lr_critic: float = 1e-3
+    gae_lambda: float = 0.95
+    clip: float = 0.2
+    ppo_epochs: int = 5
+    minibatch: int = 512
+    entropy_coef: float = 0.01
+    max_grad_norm: float = 0.5
+    reward_scale: float = 0.1          # per-decision rewards are ~ -3 .. -25
+    cost_scale: float = 0.1
+    eta_bat: float = 1.0               # dual step sizes
+    eta_cmp: float = 5.0
+    lambda_max: float = 10.0
+    seed: int = 0
+    train_seed_offset: int = 0         # env seeds 0.. for training; evaluation uses 1000+
+    log_every: int = 1
+
+
+def mlp(n_in: int, n_out: int, hidden: int) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(n_in, hidden), nn.Tanh(), nn.Linear(hidden, hidden), nn.Tanh(),
+                         nn.Linear(hidden, n_out))
+
+
+class Actor(nn.Module):
+    def __init__(self, obs_dim: int, n_actions: int, hidden: int):
+        super().__init__()
+        self.net = mlp(obs_dim, n_actions, hidden)
+
+    def dist(self, obs: torch.Tensor, mask: torch.Tensor) -> torch.distributions.Categorical:
+        logits = self.net(obs).masked_fill(~mask, -1e9)
+        return torch.distributions.Categorical(logits=logits)
+
+
+class Critic(nn.Module):
+    """Centralised: [global state, own obs] -> (V_r, V_bat, V_cmp)."""
+    def __init__(self, in_dim: int, hidden: int):
+        super().__init__()
+        self.net = mlp(in_dim, 3, hidden)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.net(x)
+
+
+@dataclass
+class Buffer:
+    obs: list = field(default_factory=list)
+    crit: list = field(default_factory=list)
+    mask: list = field(default_factory=list)
+    act: list = field(default_factory=list)
+    logp: list = field(default_factory=list)
+    adv: list = field(default_factory=list)       # (3,) per transition: r, bat, cmp
+    ret: list = field(default_factory=list)       # (3,)
+
+
+class MAPPOLagrangian:
+    def __init__(self, cfg: CEPSConfig | None = None, tc: TrainConfig | None = None):
+        self.cfg, self.tc = cfg or CEPSConfig(), tc or TrainConfig()
+        torch.manual_seed(self.tc.seed)
+        self.rng = np.random.default_rng(self.tc.seed)
+        self.env = CEPSEnv(self.cfg)
+        e = self.env
+        self.actor = Actor(e.obs_dim, e.n_actions, self.tc.hidden)
+        self.critic = Critic(e.state_dim + e.obs_dim, self.tc.hidden)
+        self.opt_a = torch.optim.Adam(self.actor.parameters(), lr=self.tc.lr_actor)
+        self.opt_c = torch.optim.Adam(self.critic.parameters(), lr=self.tc.lr_critic)
+        self.lam = np.zeros(2)                    # [bat, cmp]
+        self.episodes_done = 0
+
+    # --- rollout -------------------------------------------------------------------
+    @torch.no_grad()
+    def collect_episode(self, seed: int, buf: Buffer) -> dict:
+        env, tc, cfg = self.env, self.tc, self.cfg
+        obs, info = env.reset(seed)
+        n = env.n_agents
+        traj = [[] for _ in range(n)]             # per agent: list of transition dicts
+        pending: list[dict | None] = [None] * n
+        done = False
+        while not done:
+            acts = np.zeros(n, dtype=int)
+            ready = np.flatnonzero(info["ready"])
+            o = torch.as_tensor(obs[ready])
+            m = torch.as_tensor(info["mask"][ready])
+            d = self.actor.dist(o, m)
+            a = d.sample()
+            lp = d.log_prob(a)
+            state = info["state"]
+            for k, i in enumerate(ready):
+                acts[i] = int(a[k])
+                pending[i] = {"obs": obs[i], "crit": np.concatenate([state, obs[i]]),
+                              "mask": info["mask"][i], "act": int(a[k]), "logp": float(lp[k])}
+            obs, r, c, tau, done, info = env.step(acts)
+            for i in np.flatnonzero(info["ready"]):
+                if pending[i] is None:
+                    continue
+                t = pending[i]
+                t["R"] = np.array([r[i] * tc.reward_scale, c[i, 0] * tc.cost_scale, c[i, 1] * tc.cost_scale])
+                t["disc"] = cfg.gamma ** tau[i]
+                t["next_crit"] = np.concatenate([info["state"], obs[i]])
+                t["last"] = done
+                traj[i].append(t)
+                pending[i] = None
+        self._gae(traj, buf)
+        s = env.summary()
+        self.episodes_done += 1
+        return s
+
+    @torch.no_grad()
+    def _gae(self, traj: list[list[dict]], buf: Buffer) -> None:
+        lam = self.tc.gae_lambda
+        for seq in traj:
+            if not seq:
+                continue
+            v = self.critic(torch.as_tensor(np.stack([t["crit"] for t in seq]))).numpy()
+            v_next = self.critic(torch.as_tensor(np.stack([t["next_crit"] for t in seq]))).numpy()
+            adv = np.zeros((len(seq), 3))
+            running = np.zeros(3)
+            for k in range(len(seq) - 1, -1, -1):
+                t = seq[k]
+                nxt = v_next[k]                    # time-limit truncation: always bootstrap
+                delta = t["R"] + t["disc"] * nxt - v[k]
+                running = delta + (0.0 if t["last"] else t["disc"] * lam) * running
+                adv[k] = running
+            for k, t in enumerate(seq):
+                buf.obs.append(t["obs"]); buf.crit.append(t["crit"]); buf.mask.append(t["mask"])
+                buf.act.append(t["act"]); buf.logp.append(t["logp"])
+                buf.adv.append(adv[k]); buf.ret.append(adv[k] + v[k])
+
+    # --- update --------------------------------------------------------------------
+    def update(self, buf: Buffer) -> dict:
+        tc = self.tc
+        obs = torch.as_tensor(np.stack(buf.obs))
+        crit = torch.as_tensor(np.stack(buf.crit))
+        mask = torch.as_tensor(np.stack(buf.mask))
+        act = torch.as_tensor(buf.act)
+        old_lp = torch.as_tensor(buf.logp, dtype=torch.float32)
+        adv3 = torch.as_tensor(np.stack(buf.adv), dtype=torch.float32)
+        ret3 = torch.as_tensor(np.stack(buf.ret), dtype=torch.float32)
+        lb, lc = self.lam
+        adv = (adv3[:, 0] - lb * adv3[:, 1] - lc * adv3[:, 2]) / (1.0 + lb + lc)
+        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        n = len(act)
+        stats = {"policy_loss": 0.0, "value_loss": 0.0, "entropy": 0.0, "approx_kl": 0.0}
+        steps = 0
+        for _ in range(tc.ppo_epochs):
+            for idx in torch.randperm(n).split(tc.minibatch):
+                d = self.actor.dist(obs[idx], mask[idx])
+                lp = d.log_prob(act[idx])
+                ratio = torch.exp(lp - old_lp[idx])
+                pl = -torch.min(ratio * adv[idx], ratio.clamp(1 - tc.clip, 1 + tc.clip) * adv[idx]).mean()
+                ent = d.entropy().mean()
+                self.opt_a.zero_grad()
+                (pl - tc.entropy_coef * ent).backward()
+                nn.utils.clip_grad_norm_(self.actor.parameters(), tc.max_grad_norm)
+                self.opt_a.step()
+                vl = ((self.critic(crit[idx]) - ret3[idx]) ** 2).mean()
+                self.opt_c.zero_grad()
+                vl.backward()
+                nn.utils.clip_grad_norm_(self.critic.parameters(), tc.max_grad_norm)
+                self.opt_c.step()
+                stats["policy_loss"] += pl.item(); stats["value_loss"] += vl.item()
+                stats["entropy"] += ent.item(); stats["approx_kl"] += (old_lp[idx] - lp).mean().item()
+                steps += 1
+        return {k: v / steps for k, v in stats.items()} | {"transitions": n}
+
+    def dual_update(self, summaries: list[dict]) -> None:
+        tc, cfg = self.tc, self.cfg
+        j_bat = np.mean([s["forced_returns"] for s in summaries]) / self.env.n_agents
+        j_cmp = np.mean([s["l1_duty"] for s in summaries])
+        self.lam[0] = np.clip(self.lam[0] + tc.eta_bat * (j_bat - 0.0), 0, tc.lambda_max)
+        self.lam[1] = np.clip(self.lam[1] + tc.eta_cmp * (j_cmp - cfg.cmp_budget), 0, tc.lambda_max)
+
+    # --- loop ----------------------------------------------------------------------
+    def train_iteration(self, it: int) -> dict:
+        buf, summaries = Buffer(), []
+        for e in range(self.tc.episodes_per_iter):
+            seed = self.tc.train_seed_offset + it * self.tc.episodes_per_iter + e
+            summaries.append(self.collect_episode(seed, buf))
+        stats = self.update(buf)
+        self.dual_update(summaries)
+        mean = lambda k: float(np.mean([s[k] for s in summaries if s[k] is not None])) \
+            if any(s[k] is not None for s in summaries) else float("nan")
+        return stats | {
+            "iter": it, "episodes": self.episodes_done,
+            "return": mean("episode_return"), "l1_duty": mean("l1_duty"),
+            "forced_returns": mean("forced_returns"), "confirmed_rate": float(np.mean(
+                [s["confirmed"] / s["events"] if s["events"] else 0.0 for s in summaries])),
+            "confirm_latency_s": mean("mean_time_to_confirm_s"),
+            "crit_verified_aoi_s": mean("critical_verified_aoi_s"),
+            "lambda_bat": float(self.lam[0]), "lambda_cmp": float(self.lam[1]),
+        }
+
+    def save(self, path: str) -> None:
+        torch.save({"actor": self.actor.state_dict(), "critic": self.critic.state_dict(),
+                    "lambda": self.lam, "episodes": self.episodes_done,
+                    "obs_dim": self.env.obs_dim, "n_actions": self.env.n_actions,
+                    "hidden": self.tc.hidden}, path)

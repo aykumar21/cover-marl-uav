@@ -3,6 +3,7 @@
 Usage (repo root):
     python -m experiments.evaluate                       # all rule baselines + random, 30 seeds
     python -m experiments.evaluate auction_ssp 50        # one method, 50 seeds
+    python -m experiments.evaluate auction_ssp,runs/trial/actor.pt 30   # baseline vs trained
 
 Writes results/eval_<method>.json (per-episode metrics) and prints a table.
 IQM = mean of the middle 50 % of episodes (robust to outliers); the CI is a
@@ -49,6 +50,34 @@ class RandomMasked(Policy):
         return int(self.rng.choice(np.flatnonzero(mask)))
 
 
+class LearnedPolicy(Policy):
+    """Trained shared actor (experiments/train.py). Greedy over allowed actions."""
+    name = "cover_learned"
+
+    def __init__(self, path: str = "runs/trial/actor.pt", greedy: bool = True):
+        import torch
+        from cover.mappo_lagrangian import Actor
+        ck = torch.load(path, weights_only=False)
+        self.torch = torch
+        self.actor = Actor(ck["obs_dim"], ck["n_actions"], ck["hidden"])
+        self.actor.load_state_dict(ck["actor"])
+        self.actor.eval()
+        self.greedy = greedy
+        self.name = f"cover_learned({path})"
+
+    def act(self, env, info) -> np.ndarray:
+        torch = self.torch
+        acts = np.zeros(env.n_agents, dtype=int)
+        ready = np.flatnonzero(info["ready"])
+        if ready.size:
+            obs = torch.as_tensor(np.stack([env.sim.obs(i) for i in ready]))
+            with torch.no_grad():
+                d = self.actor.dist(obs, torch.as_tensor(info["mask"][ready]))
+                a = d.probs.argmax(-1) if self.greedy else d.sample()
+            acts[ready] = a.numpy()
+        return acts
+
+
 METHODS = {"random": RandomMasked, **BASELINES}
 
 
@@ -79,8 +108,15 @@ def run_episode(env: CEPSEnv, policy: Policy, seed: int) -> dict:
     return s
 
 
+def make_policy(method: str) -> Policy:
+    if method.endswith(".pt"):
+        return LearnedPolicy(method)
+    return METHODS[method]()
+
+
 def evaluate(method: str, seeds: int, cfg: CEPSConfig | None = None, out_dir: str = "results") -> dict:
-    env, policy = CEPSEnv(cfg), METHODS[method]()
+    env, policy = CEPSEnv(cfg), make_policy(method)
+    method = Path(method).parent.name + "_" + Path(method).stem if method.endswith(".pt") else method
     t0 = time.perf_counter()
     episodes = [run_episode(env, policy, 1000 + s) for s in range(seeds)]     # held-out seeds
     agg = {"method": method, "episodes": seeds, "wall_s": round(time.perf_counter() - t0, 1)}
@@ -108,7 +144,7 @@ def table(aggs: list[dict]) -> str:
 
 
 def main(method: str = "all", seeds: str = "30") -> None:
-    names = list(METHODS) if method == "all" else [method]
+    names = list(METHODS) if method == "all" else method.split(",")
     aggs = [evaluate(m, int(seeds)) for m in names]
     print(table(aggs))
     print("\n" + "  ".join(f"{a['method']}: {a['wall_s']} s" for a in aggs))
