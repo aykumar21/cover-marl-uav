@@ -15,17 +15,19 @@ def fresh_state():
 
 def test_footprint_size_follows_half_fov():
     assert footprint_half_width_m(20.0, 45.0) == pytest.approx(20.0)   # tan 45 = 1
-    assert footprint_half_width_m(60.0, 45.0) == pytest.approx(60.0)
-    # drone over a cell centre in open field: cells within +-20 m (strict) -> 3 x 3
-    low = footprint_mask(SITE, 205.0, 305.0, 20.0, 45.0)
-    high = footprint_mask(SITE, 205.0, 305.0, 60.0, 45.0)
-    assert low.sum() == 9 and high.sum() == 121
+    fov = CFG.camera_half_fov_deg                                         # 35 deg
+    assert footprint_half_width_m(20.0, fov) == pytest.approx(14.0, abs=0.01)
+    assert footprint_half_width_m(60.0, fov) == pytest.approx(42.0, abs=0.02)
+    # drone over a cell centre in open field: cells whose centre is strictly inside
+    low = footprint_mask(SITE, 205.0, 305.0, 20.0, fov)     # +-14 m -> 3 x 3
+    high = footprint_mask(SITE, 205.0, 305.0, 60.0, fov)    # +-42 m -> 9 x 9
+    assert low.sum() == 9 and high.sum() == 81
     assert (low <= high).all()                       # higher altitude sees a superset
 
 
 def test_footprint_clipped_at_site_edge():
-    corner = footprint_mask(SITE, 5.0, 5.0, 60.0, 45.0)
-    assert corner.sum() == 6 * 6                     # only the part inside the site
+    corner = footprint_mask(SITE, 5.0, 5.0, 60.0, CFG.camera_half_fov_deg)
+    assert corner.sum() == 5 * 5                     # only the part inside the site
 
 
 def test_l1_validity_rule():
@@ -49,7 +51,7 @@ def test_ages_grow_and_cap():
 
 def test_screening_resets_only_screened_age():
     st = fresh_state()
-    fp = footprint_mask(SITE, 205.0, 305.0, 60.0, 45.0)
+    fp = footprint_mask(SITE, 205.0, 305.0, 60.0, CFG.camera_half_fov_deg)
     st.step(fp, np.zeros_like(fp))
     assert (st.screened_age[fp & SITE.flyable] == 0).all()
     assert (st.verified_age[fp & SITE.flyable] > 0).all()
@@ -57,7 +59,7 @@ def test_screening_resets_only_screened_age():
 
 def test_verification_resets_both_and_clears_alarm():
     st = fresh_state()
-    fp = footprint_mask(SITE, 205.0, 305.0, 20.0, 45.0)
+    fp = footprint_mask(SITE, 205.0, 305.0, 20.0, CFG.camera_half_fov_deg)
     st.raise_alarms(fp)
     assert st.alarm[fp].all()
     st.step(np.zeros_like(fp), fp)

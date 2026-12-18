@@ -43,7 +43,7 @@ class CEPSConfig:
     dwell_s: float = 3.0                # TBD(Phase 1): L1 valid only if dwell >= delta
 
     # --- camera (nadir, square footprint) -----------------------------------
-    camera_half_fov_deg: float = 45.0   # set by project lead: edge of view 45 deg from optical axis (90 deg full FOV)
+    camera_half_fov_deg: float = 35.0   # 70 deg full FOV; derivation in docs/design_notes/camera_fov.md; replace with the real camera's calibrated value
 
     # --- timing -------------------------------------------------------------
     episode_s: float = 600.0            # proposal: 10-15 min episodes
