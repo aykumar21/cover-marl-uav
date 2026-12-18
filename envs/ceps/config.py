@@ -59,6 +59,22 @@ class CEPSConfig:
     # --- communication ------------------------------------------------------
     comm_range_m: float = 150.0         # TBD: range-limited messages
 
+    # --- events (intrusions) -------------------------------------------------
+    event_rate_per_s: float = 0.01      # TBD: ~6 new events per 10-min episode, site-wide
+    event_min_s: float = 120.0          # TBD: shortest event (matches the FOV sweep assumption)
+    event_max_s: float = 480.0          # TBD: longest event (8 min)
+
+    # --- detection (placeholder curves until Phase 1 measurements) ----------
+    image_width_px: int = 1920          # full-resolution frame width
+    target_size_m: float = 0.5          # person seen from above (shoulder width)
+    exposure_s: float = 0.002           # TBD: shutter time, sets motion blur
+    l0_p50_px: float = 8.0              # TBD: L0 detection prob. is 0.5 at this many px on target
+    l0_slope_px: float = 2.0            # TBD: width of the L0 logistic curve
+    l1_p50_px: float = 24.0             # TBD: same for L1 (YOLO needs more pixels)
+    l1_slope_px: float = 4.0            # TBD
+    blur_scale_px: float = 2.0          # TBD: P_d drops by 1/e per this many px of blur
+    l0_false_alarm: float = 2e-4        # TBD: P(false L0 alarm) per covered cell per step
+
     def __post_init__(self) -> None:
         if self.site_size_m <= 0 or self.cell_size_m <= 0:
             raise ValueError("site and cell size must be positive")
@@ -74,6 +90,10 @@ class CEPSConfig:
             raise ValueError("need 0 < macro_min_s <= macro_max_s")
         if not 0.0 < self.camera_half_fov_deg < 89.0:
             raise ValueError("camera_half_fov_deg must be in (0, 89)")
+        if not 0 < self.event_min_s <= self.event_max_s:
+            raise ValueError("need 0 < event_min_s <= event_max_s")
+        if self.event_rate_per_s < 0 or not 0.0 <= self.l0_false_alarm < 1.0:
+            raise ValueError("event rate must be >= 0 and l0_false_alarm in [0, 1)")
         if not self.zones:
             raise ValueError("at least one zone is required")
 
