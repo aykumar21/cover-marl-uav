@@ -12,9 +12,9 @@ SITE = build_primary_site(CFG)
 
 
 def test_dimensions():
-    assert obs_dim(CFG) == 10 + 11 * 11 * 6 + 8 * 8 * 3 + 6 * 2 == 940
+    assert obs_dim(CFG) == 10 + 11 * 11 * 6 + 8 * 8 * 3 + 6 * 2 + 8 * 3 == 964
     assert state_dim(CFG) == 5 * 1600 + 10 * 3 == 8030
-    assert obs_dim(CEPSConfig(n_uavs=6)) == 940 + 6 * 3      # grows only by teammate rows
+    assert obs_dim(CEPSConfig(n_uavs=6)) == 964 + 6 * 3      # grows only by teammate rows
 
 
 def test_local_window_centre_and_padding():
@@ -39,7 +39,7 @@ def test_actor_obs_ranges_and_teammates():
     o = actor_obs(0, b, SITE, CFG, 0, 10.0, "mission")
     assert o.dtype == np.float32 and o.size == obs_dim(CFG)
     assert np.isfinite(o).all() and o.min() >= -1 and o.max() <= 1
-    mates = o[-12:]
+    mates = o[-12 - 24:-24]
     assert np.isclose(mates[0], 60 / 400) and mates[5] == 1.0      # UAV 1: dx, in range
     assert list(mates[6:]) == [0, 0, 0, 0, 1, 0]                   # UAV 2: never heard
 
@@ -64,3 +64,22 @@ def test_energy_margin_is_zero_when_reserve_rule_fires():
     assert Battery(cap, soc * cap).must_return(dist, h, CFG)
     assert own_features(x, y, h, 0.0, soc + 0.05, "mission", CFG, SITE)[-2] > 0
     assert 0 < f[-1] < 1                                         # time to home, scaled
+
+
+def test_slot_features_describe_the_verify_targets():
+    from envs.ceps.actions import nearest_alarms
+    from envs.ceps.observation import slot_features
+    aoi = AoIState.initial(SITE, CFG, np.random.default_rng(0))
+    b = Belief.from_truth(aoi, 3)
+    b.report_self(0, 50, 100.0, 100.0, 60, 0.8)
+    b.report_self(1, 45, 300.0, 300.0, 60, 0.8)                   # heard 5 s ago, near (30, 30)
+    for cell, t in (((12, 12), 30), ((30, 30), 41), ((12, 12), 44)):
+        m = np.zeros((40, 40), bool); m[cell] = True
+        b.observe(t, np.zeros((40, 40), bool), np.zeros((40, 40), bool), m)
+    f = slot_features(0, b, SITE, CFG, 50)
+    cells = nearest_alarms(b, 100.0, 100.0, SITE, 3)
+    assert cells[:2] == [(12, 12), (30, 30)] and f[2, 0] == 0.0           # two alarms, third slot empty
+    assert np.isclose(f[0, 1], 25 / 400) and np.isclose(f[0, 2], 25 / 400)
+    assert f[0, 4] == 1.0 and f[1, 4] == 0.0                             # (12,12) seen twice, (30,30) once
+    assert f[0, 7] == 0.0 and f[1, 7] == 1.0                             # UAV 1 is closer to (30,30)
+    assert np.isclose(f[1, 6], (50 - 41) / CFG.max_age_steps)

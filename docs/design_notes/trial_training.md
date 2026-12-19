@@ -134,3 +134,44 @@ VERIFY_k targets the k-th nearest alarm in the UAV's belief, but the actor sees 
 
 ## Fix for trial 5 (last CPU trial)
 Target-centric slot features in the actor observation: for each VERIFY slot k, [present, dx, dy, travel time, repeated-alarm flag, zone weight, alarm age, a closer teammate is known]. The action menu stays the same; slot k's features describe exactly the target that VERIFY_k flies to.
+
+
+---
+
+# Trial 5 (last CPU trial; same budget, 29 min)
+
+Change: target-centric slot features in the actor observation (obs 964): for each VERIFY slot k, [present, dx, dy, travel time, repeated alarm, zone weight, alarm age, a recently heard teammate is closer], computed by the same `nearest_alarms()` call as the action.
+
+![trial 5](../trial5_training_curves.png)
+
+| 30 held-out seeds (IQM, sampled) | SSP | T2 | T3 | T4 | **T5** |
+|---|---|---|---|---|---|
+| confirmed rate | 0.42 [0.34, 0.50] | 0.29 | 0.14 | 0.12 | **0.35** [0.29, 0.43] |
+| missed-event rate | 0.36 [0.25, 0.45] | 0.47 | 0.72 | 0.75 | **0.41** [0.31, 0.52] |
+| forced returns / episode | 0 | 0.56 | **0.00** | 0.44 | 0.38 [0.06, 0.69] |
+| L1 duty (budget 0.05) | 0.03 | 0.07 | 0.05 | 0.06 | 0.07 |
+| screened AoI (s) | 202 | 125 | 110 | 157 | 228 |
+| return (threat 0.5) | −621 | | | −704 | −693 |
+
+Training curve: confirmed rate 0.15 → 0.25 (first vs last 40 iterations), return −786 → −757; trial 4 under the same reward: 0.15 → 0.16, −771 → −781. Greedy (argmax) evaluation still collapses (0.06 confirmed): the policy is far from converged, so evaluation should use the stochastic policy until full-length runs.
+
+## Gates
+1. Forced returns ≈ 0: **fail** (0.38; λ_bat sits at its cap of 10 from ~1000 episodes on).
+2. L1 duty near the budget without large swings: **partial** (training mean ≈ 0.05, swings damped; sampled evaluation 0.07).
+3. Confirmations above trial 2 (0.29) and rising: **pass** (0.35, rising during training).
+
+## Conclusion of the CPU trials
+The decisive blocker (actor blind to the VERIFY targets) is fixed: with slot features, verification is learned, and the sampled policy is within SSP's confidence interval on confirmations and missed events after ~2 % of a normal run. CPU trials stop here, as planned. Carried to the server:
+- Battery: λ_bat saturating at its cap means the cap (or the battery cost scale) is too small for the constraint to bind against the threat term; raise `lambda_max` / `cost_scale` for the battery and include it in the first sweep.
+- Report stochastic and greedy policies until runs converge.
+- Full-length runs, 5 seeds, parallel environments, hyperparameter sweep (Task 9).
+
+## Design changes that came out of trials 1–5 (all kept)
+| Trial | Finding | Change |
+|---|---|---|
+| 1 | Reward did not pay for looking closer | verified term focused on critical/alarmed cells; r_conf 5 → 20 |
+| 1 | Energy margin had to be inferred | margin + time-to-home features |
+| 2 | RETURN_HOME exploration collapse | offered only inside an energy band |
+| 2 | Dual oscillation | smaller step, then PID Lagrangian |
+| 3 | Reward ranked "screen well, rarely confirm" above SSP | threat-exposure term (weight from reward_check) |
+| 4 | 72 % of VERIFY targets invisible to the actor | slot features |

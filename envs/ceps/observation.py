@@ -11,6 +11,12 @@ Actor observation for UAV i, a flat float32 vector of four parts:
                  screened age, verified age, share of alarmed cells
   team (6*(N-1)) last-known teammate states, in id order:
                  dx, dy, h, battery, staleness, in-range now
+  slots (8*K)    one row per VERIFY slot k (K = n_alarm_slots), describing exactly the
+                 alarm VERIFY_k flies to (same nearest_alarms() call as the action):
+                 present, dx, dy, travel time, repeated alarm, zone weight, alarm age,
+                 a recently heard teammate is closer. Added after trial 4: 72 % of slot
+                 targets were outside the local window, so the actor could not see what
+                 it was choosing between.
 
 Everything is scaled to roughly [0, 1] (positions to [-1, 1]). Cells outside
 the site or in no-fly zones are zero with valid = 0.
@@ -33,6 +39,8 @@ MODES = ("mission", "returning", "swapping")
 OWN_DIM = 5 + len(MODES) + 2
 HOME_TIME_SCALE_S = 60.0
 TEAM_DIM = 6
+SLOT_DIM = 8
+TEAM_FRESH_S = 30.0          # same as the auction baselines' deconfliction window
 LOCAL_CHANNELS = 6
 
 
@@ -54,7 +62,26 @@ def own_features(x, y, h, speed, soc, mode, cfg: CEPSConfig, site: SiteMap) -> n
 
 def obs_dim(cfg: CEPSConfig) -> int:
     k, b = cfg.obs_window_cells, cfg.obs_coarse_blocks
-    return OWN_DIM + k * k * LOCAL_CHANNELS + b * b * 3 + TEAM_DIM * (cfg.n_uavs - 1)
+    return (OWN_DIM + k * k * LOCAL_CHANNELS + b * b * 3 + TEAM_DIM * (cfg.n_uavs - 1)
+            + SLOT_DIM * cfg.n_alarm_slots)
+
+
+def slot_features(i: int, belief: Belief, site: SiteMap, cfg: CEPSConfig, t: int) -> np.ndarray:
+    """(n_alarm_slots, SLOT_DIM) features of the VERIFY targets, nearest first."""
+    from .actions import nearest_alarms             # local import: actions imports this package too
+    x, y = belief.team[i, 0], belief.team[i, 1]
+    out = np.zeros((cfg.n_alarm_slots, SLOT_DIM), dtype=np.float32)
+    repeated = belief.repeated_alarm()
+    mates = [(mx, my) for j, (mx, my, _, _, tj) in enumerate(belief.team) if j != i and t - tj <= TEAM_FRESH_S]
+    for k, (r, c) in enumerate(nearest_alarms(belief, x, y, site, cfg.n_alarm_slots)):
+        tx, ty = (c + 0.5) * site.cell_size_m, (r + 0.5) * site.cell_size_m
+        d = float(np.hypot(tx - x, ty - y))
+        closer = any(np.hypot(tx - mx, ty - my) < d for mx, my in mates)
+        out[k] = (1.0, (tx - x) / cfg.site_size_m, (ty - y) / cfg.site_size_m,
+                  min(d / cfg.cruise_speed_mps / HOME_TIME_SCALE_S, 1.0), float(repeated[r, c]),
+                  site.weight[r, c] / site.weight.max(),
+                  min((t - belief.last_alarm[r, c]) / belief.max_age, 1.0), float(closer))
+    return out
 
 
 def _maps(belief: Belief, site: SiteMap, t: int) -> np.ndarray:
@@ -99,7 +126,8 @@ def actor_obs(i: int, belief: Belief, site: SiteMap, cfg: CEPSConfig, t: int,
         mates += [(xj - x) / cfg.site_size_m, (yj - y) / cfg.site_size_m, hj / cfg.screen_altitude_m,
                   socj, stale, float(tj == t)]
     out = np.concatenate([own_features(x, y, h, speed, soc, mode, cfg, site), window.ravel(),
-                          summary.ravel(), np.asarray(mates)]).astype(np.float32)
+                          summary.ravel(), np.asarray(mates),
+                          slot_features(i, belief, site, cfg, t).ravel()]).astype(np.float32)
     assert out.size == obs_dim(cfg)
     return out
 
