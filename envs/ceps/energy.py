@@ -73,6 +73,14 @@ def return_energy_j(dist_m: float, h_m: float, cfg: CEPSConfig, p: RotorcraftPar
     return climb + cruise + descend
 
 
+def energy_margin(energy_j: float, dist_home_m: float, h_m: float, cfg: CEPSConfig) -> float:
+    """(E - E_force) / capacity, E_force = reserve + return_margin * E_return.
+    The reserve rule fires at margin <= 0. Shared by the RETURN mask and the observation."""
+    cap = capacity_j(cfg)
+    e_force = cfg.reserve_frac * cap + cfg.return_margin * return_energy_j(dist_home_m, h_m, cfg)
+    return (energy_j - e_force) / cap
+
+
 @dataclass
 class Battery:
     capacity_j: float

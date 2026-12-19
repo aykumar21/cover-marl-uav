@@ -26,7 +26,7 @@ import numpy as np
 
 from .comms import NEVER, Belief
 from .config import CEPSConfig
-from .energy import capacity_j, return_energy_j
+from .energy import capacity_j, energy_margin
 from .site import SiteMap
 
 MODES = ("mission", "returning", "swapping")
@@ -46,9 +46,7 @@ def own_features(x, y, h, speed, soc, mode, cfg: CEPSConfig, site: SiteMap) -> n
     r, c = site.home_cell
     hx, hy = (c + 0.5) * site.cell_size_m, (r + 0.5) * site.cell_size_m
     dist = float(np.hypot(x - hx, y - hy))
-    cap = capacity_j(cfg)
-    e_force = cfg.reserve_frac * cap + cfg.return_margin * return_energy_j(dist, h, cfg)
-    margin = float(np.clip((soc * cap - e_force) / cap, -1.0, 1.0))
+    margin = float(np.clip(energy_margin(soc * capacity_j(cfg), dist, h, cfg), -1.0, 1.0))
     t_home = min(dist / cfg.cruise_speed_mps / HOME_TIME_SCALE_S, 1.0)
     return np.array([x / cfg.site_size_m, y / cfg.site_size_m, h / cfg.screen_altitude_m,
                      speed / cfg.cruise_speed_mps, soc, *onehot, margin, t_home], dtype=np.float32)

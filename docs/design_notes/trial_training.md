@@ -67,3 +67,31 @@ Reading: the reward fixes work in the intended direction (confirmations up, scre
 ## Proposed fixes for trial 3
 1. Offer RETURN_HOME only inside an energy band (margin ≤ ~0.08 instead of charge ≤ 50 %): no premature trips to learn from, and when offered it is nearly always the right choice. The learnable part of the battery constraint is then "do not start a long VERIFY with a thin margin".
 2. Dual step for the compute multiplier 5 → 1 (or a PID Lagrangian) to damp the oscillation.
+
+
+---
+
+# Trial 3 (same budget: 240 × 8 episodes, 21 min)
+
+Changes after trial 2:
+1. RETURN_HOME offered when the energy margin before a forced return is ≤ `return_band` = 0.08 (was: charge ≤ 50 %). The margin is computed by one function (`energy.energy_margin`) shared by the mask, the observation and the reserve rule. Baselines still never get forced.
+2. Dual step for λ_cmp 5 → 1.
+
+![trial 3](../trial3_training_curves.png)
+
+| 30 held-out seeds (IQM) | SSP | Trial 2 sampled | Trial 3 greedy | Trial 3 sampled |
+|---|---|---|---|---|
+| forced returns / episode | 0 | 0.56 | 0.12 | **0.00** |
+| L1 duty (budget 0.05) | 0.03 | 0.07 | 0.03 | 0.05 |
+| screened AoI (s) | 202 | 125 | 114 | **110** |
+| critical verified AoI (s) | 531 | 531 | 532 | **527** |
+| confirmed rate | **0.42** | 0.29 | 0.05 | 0.14 |
+| missed-event rate | **0.36** | 0.47 | 0.86 | 0.72 |
+| episode return | −433 | −407 | −419 | **−406** |
+
+RETURN_HOME, sampled policy, 15 held-out episodes: offered 106 times, chosen 10 (mean P = 0.07). It is no longer suppressed, and together with avoiding long trips on thin margins this removes forced returns.
+
+## Reading
+- **Battery constraint: fixed.** Forced returns 0.5 → 0 (sampled), both constraints are now met by the sampled policy, and screening is far better than every baseline.
+- **Oscillation: slowed, not removed.** λ_cmp now swings with a ~450-episode period; L1 duty and confirmations follow it. Plain dual ascent does this; a PID Lagrangian (Stooke, Achiam & Abbeel, ICML 2020) adds the damping term.
+- **Reward ranks methods differently from the headline metrics.** Within the compute budget, the trained policy has a higher return than SSP (−406 vs −433) while confirming a third as many events (0.14 vs 0.42). So the reward, as tuned, prefers "screen everything, rarely confirm" over SSP's selective confirmation. A policy optimising it will not win H1 on confirmation latency / missed events, however long it trains. Options: (a) a ground-truth *threat-exposure* term in the reward, −Σ_{active unconfirmed events} w_e / w_max per second (dense, uses privileged information only in training, aligned with latency and missed-event metrics); (b) larger r_conf; (c) warm-start the actor by imitating SSP, then fine-tune with RL.

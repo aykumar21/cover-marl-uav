@@ -41,7 +41,7 @@ class TrainConfig:
     reward_scale: float = 0.1          # per-decision rewards are ~ -3 .. -25
     cost_scale: float = 0.1
     eta_bat: float = 1.0               # dual step sizes
-    eta_cmp: float = 5.0
+    eta_cmp: float = 1.0               # was 5.0: lambda_cmp oscillated with ~300-episode period (trial 2)
     lambda_max: float = 10.0
     constraints: str = "bat,cmp"       # which multipliers are learned; others stay 0 (ablations)
     seed: int = 0

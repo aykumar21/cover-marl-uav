@@ -52,7 +52,9 @@ class CEPSConfig:
     macro_max_s: float = 10.0
     verify_hover_s: float = 6.0         # TBD: hover at 20 m; >= dwell_s, so ~3 valid L1 frames
     n_alarm_slots: int = 3              # VERIFY actions target the k nearest known alarms
-    return_allowed_soc: float = 0.5     # TBD: RETURN_HOME only offered at or below this charge
+    return_band: float = 0.08           # TBD: RETURN_HOME offered when the energy margin before a
+                                        #   forced return is <= this (~0.08 = 21 kJ, ~2.5 min cruising);
+                                        #   was "charge <= 50 %", which led to exploration collapse
 
     # --- objective (proposal, Sec. 5) ---------------------------------------
     conf_reward: float = 20.0          # TBD: r_conf per confirmed true event (x zone weight / max weight);
@@ -139,8 +141,8 @@ class CEPSConfig:
             raise ValueError("comm_drop_prob must be in [0, 1)")
         if self.verify_hover_s < self.dwell_s or self.n_alarm_slots < 1:
             raise ValueError("need verify_hover_s >= dwell_s and n_alarm_slots >= 1")
-        if not self.reserve_frac < self.return_allowed_soc <= 1.0:
-            raise ValueError("need reserve_frac < return_allowed_soc <= 1")
+        if not 0.0 < self.return_band <= 1.0:
+            raise ValueError("need 0 < return_band <= 1")
         if not 0.0 < self.gamma <= 1.0 or not 0.0 <= self.cmp_budget <= 1.0:
             raise ValueError("need gamma in (0, 1] and cmp_budget in [0, 1]")
         if not 0.0 <= self.verified_quiet_weight <= 1.0:

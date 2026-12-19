@@ -20,7 +20,9 @@ Masks (True = allowed):
   MOVE_d    target inside the site, straight path clear of no-fly cells
   VERIFY_k  at least k+1 known alarms, straight path clear of no-fly cells
   INSPECT   always allowed in mission (the UAV is over a flyable cell)
-  RETURN    battery at or below return_allowed_soc (no pointless early trips)
+  RETURN    energy margin before a forced return <= return_band (no premature trips;
+            offering it at <= 50 % charge made a near-random policy learn
+            "returning is bad" and never try it again: trial 2)
   STAY      always allowed; when returning/swapping it is the *only* allowed
             action and is ignored (the reserve rule is in control)
 A UAV that cannot move anywhere can always STAY, so every mask has a True.
@@ -37,6 +39,7 @@ import numpy as np
 
 from .comms import Belief
 from .config import CEPSConfig
+from .energy import energy_margin
 from .site import SiteMap
 from .uav import UAV
 
@@ -114,7 +117,10 @@ def action_mask(uav: UAV, belief: Belief, site: SiteMap, cfg: CEPSConfig) -> np.
         tx, ty = _cell_centre(cell, site)
         mask[1 + len(DIRECTIONS) + k] = path_clear(site, uav.x, uav.y, tx, ty)
     mask[inspect_action(cfg)] = True
-    mask[return_action(cfg)] = uav.battery is not None and uav.battery.soc <= cfg.return_allowed_soc
+    if uav.battery is not None:
+        hx, hy = home_xy(site)
+        margin = energy_margin(uav.battery.energy_j, float(np.hypot(uav.x - hx, uav.y - hy)), uav.h, cfg)
+        mask[return_action(cfg)] = margin <= cfg.return_band
     return mask
 
 

@@ -119,13 +119,18 @@ def test_random_masked_policy_never_leaves_site_or_enters_no_fly():
             assert 0 <= u.x < 400 and 0 <= u.y < 400 and SITE.flyable[r, c]
 
 
-def test_return_home_offered_only_on_low_battery_and_lands_for_swap():
+def test_return_home_offered_only_in_the_energy_band_and_lands_for_swap():
+    from envs.ceps.energy import energy_margin
     cap = capacity_j(CFG)
-    uav = UAV.from_config("u", CFG, x=200.0, y=200.0, battery=Battery(cap, 0.9 * cap))
+    uav = UAV.from_config("u", CFG, x=200.0, y=200.0, battery=Battery(cap, 0.4 * cap))
     ret = return_action(CFG)
-    assert not action_mask(uav, _belief(), SITE, CFG)[ret]
+    assert not action_mask(uav, _belief(), SITE, CFG)[ret]                 # 40 %: margin far above band
     assert not action_mask(UAV.from_config("n", CFG, x=200.0, y=200.0), _belief(), SITE, CFG)[ret]
-    uav.battery.energy_j = 0.4 * cap
+    dist = np.hypot(200.0 - 45.0, 200.0 - 35.0)
+    e_force = cap * (0.0 - energy_margin(0.0, dist, 60.0, CFG))              # energy at margin 0
+    uav.battery.energy_j = e_force + (CFG.return_band + 0.02) * cap
+    assert not action_mask(uav, _belief(), SITE, CFG)[ret]
+    uav.battery.energy_j = e_force + (CFG.return_band - 0.02) * cap
     assert action_mask(uav, _belief(), SITE, CFG)[ret]
     apply_action(uav, ret, _belief(), SITE, CFG)
     assert uav.mode == "returning" and not macro_done(uav, _belief())
