@@ -164,3 +164,26 @@ def test_detection_randomisation_changes_curves_not_episode():
     assert 0.75 * base.l0_p50_px <= a.cfg.l0_p50_px <= 1.25 * base.l0_p50_px
     assert (a.aoi.verified_age == b.aoi.verified_age).all()               # same episode otherwise
     assert [u.battery.soc for u in a.uavs] == [u.battery.soc for u in b.uavs]
+
+
+def test_threat_exposure_penalises_unconfirmed_events():
+    from dataclasses import replace
+    from envs.ceps.events import Event
+    cfg = CEPSConfig()
+    a, b = CEPSSim(cfg, 0), CEPSSim(replace(cfg, threat_weight=0.0), 0)
+    for sim in (a, b):
+        sim.events.events = [Event(20, 5, 0, 500)]           # one real event, nobody near it
+    ra, rb = a.tick().reward, b.tick().reward
+    w = a.site.weight[20, 5] / a.site.weight.max()
+    assert np.isclose(rb - ra, cfg.threat_weight * w, atol=1e-6)
+
+
+def test_pid_lagrangian_responds_without_windup():
+    from cover.mappo_lagrangian import MAPPOLagrangian, TrainConfig
+    algo = MAPPOLagrangian(tc=TrainConfig(cost_ema=0.0))
+    over = [{"forced_returns": 0, "l1_duty": 0.15}]
+    algo.dual_update(over)
+    assert algo.lam[1] > 0.5                     # P term reacts at once (Kp * 0.10 + Ki * 0.10)
+    under = [{"forced_returns": 0, "l1_duty": 0.0}]
+    algo.dual_update(under)
+    assert algo.lam[1] < 0.2                     # and backs off at once when under budget

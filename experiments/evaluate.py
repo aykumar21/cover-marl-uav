@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from baselines.common import Policy
-from baselines.rules import BASELINES
+from baselines.rules import BASELINES, REFERENCE
 from envs.ceps.config import CEPSConfig
 from envs.ceps.env import CEPSEnv
 
@@ -113,7 +113,7 @@ def make_policy(method: str) -> Policy:
     path, _, mode = method.partition(":")
     if path.endswith(".pt"):
         return LearnedPolicy(path, greedy=(mode != "sample"))
-    return METHODS[method]()
+    return {**METHODS, **REFERENCE}[method]()
 
 
 def evaluate(method: str, seeds: int, cfg: CEPSConfig | None = None, out_dir: str = "results") -> dict:

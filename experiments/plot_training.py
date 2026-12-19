@@ -30,6 +30,8 @@ def smooth(x: np.ndarray, w: int = 10) -> np.ndarray:
 
 def main(log: str = "runs/trial/log.jsonl", out: str = "docs/trial_training_curves.png", refs: str = "current") -> None:
     global REFS
+    if refs == "threat0.5":     # reward with threat_weight 0.5 (experiments/reward_check.py, 20 seeds)
+        REFS = dict(REFS, **{"return": [(-656, "SSP"), (-545, "Auction")]})
     if refs == "trial1":
         REFS = dict(REFS, **{"return": [(-443, "SSP"), (-412.5, "Auction")]})
     rows = [json.loads(line) for line in open(log)]

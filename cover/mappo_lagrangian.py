@@ -7,7 +7,10 @@ Pieces (proposal Sec. 5, "constrained Dec-POMDP, MAPPO-Lagrangian, CTDE"):
   GAE     semi-MDP: delta_k = R_k + gamma^tau_k V(s_{k+1}) - V(s_k),
                     A_k = delta_k + gamma^tau_k * lam * A_{k+1}, per agent sequence
   PPO     clipped surrogate on A = (A_r - l_bat A_bat - l_cmp A_cmp) / (1 + l_bat + l_cmp)
-  dual    l_j <- clip(l_j + eta_j (J_j - d_j), 0, l_max) after every iteration, with
+  dual    PID Lagrangian (Stooke, Achiam & Abbeel, ICML 2020), per constraint j:
+              e = J_j - d_j on an EMA of J_j;  I <- max(0, I + Ki e);
+              l_j = clip(Kp e + I + Kd max(0, dJ_ema), 0, l_max)
+          Ki alone is plain dual ascent (trials 1-3: oscillated); Kp damps it. With
           J_bat = forced returns per UAV per episode (d = 0) and
           J_cmp = L1 duty per UAV (d = cmp_budget)
 Episodes end at the 600 s time limit (truncation), so the last value is bootstrapped.
@@ -40,8 +43,13 @@ class TrainConfig:
     max_grad_norm: float = 0.5
     reward_scale: float = 0.1          # per-decision rewards are ~ -3 .. -25
     cost_scale: float = 0.1
-    eta_bat: float = 1.0               # dual step sizes
+    eta_bat: float = 1.0               # Ki (integral gain = old dual step size)
     eta_cmp: float = 1.0               # was 5.0: lambda_cmp oscillated with ~300-episode period (trial 2)
+    kp_bat: float = 5.0                # proportional gains (0 = plain dual ascent)
+    kp_cmp: float = 10.0
+    kd_bat: float = 0.0
+    kd_cmp: float = 0.0
+    cost_ema: float = 0.7              # smoothing of the per-iteration cost estimates
     lambda_max: float = 10.0
     constraints: str = "bat,cmp"       # which multipliers are learned; others stay 0 (ablations)
     seed: int = 0
@@ -97,6 +105,8 @@ class MAPPOLagrangian:
         self.opt_a = torch.optim.Adam(self.actor.parameters(), lr=self.tc.lr_actor)
         self.opt_c = torch.optim.Adam(self.critic.parameters(), lr=self.tc.lr_critic)
         self.lam = np.zeros(2)                    # [bat, cmp]
+        self._integral = np.zeros(2)
+        self._j_ema: np.ndarray | None = None
         self.episodes_done = 0
 
     # --- rollout -------------------------------------------------------------------
@@ -197,13 +207,20 @@ class MAPPOLagrangian:
 
     def dual_update(self, summaries: list[dict]) -> None:
         tc, cfg = self.tc, self.cfg
-        j_bat = np.mean([s["forced_returns"] for s in summaries]) / self.env.n_agents
-        j_cmp = np.mean([s["l1_duty"] for s in summaries])
+        j = np.array([np.mean([s["forced_returns"] for s in summaries]) / self.env.n_agents,
+                      np.mean([s["l1_duty"] for s in summaries])])
+        prev = self._j_ema
+        self._j_ema = j if prev is None else tc.cost_ema * prev + (1 - tc.cost_ema) * j
+        err = self._j_ema - np.array([0.0, cfg.cmp_budget])
+        d = np.zeros(2) if prev is None else np.maximum(0.0, self._j_ema - prev)
+        ki, kp, kd = (np.array([tc.eta_bat, tc.eta_cmp]), np.array([tc.kp_bat, tc.kp_cmp]),
+                      np.array([tc.kd_bat, tc.kd_cmp]))
+        self._integral = np.maximum(0.0, self._integral + ki * err)
+        lam = np.clip(kp * err + self._integral + kd * d, 0.0, tc.lambda_max)
         active = tc.constraints.split(",")
-        if "bat" in active:
-            self.lam[0] = np.clip(self.lam[0] + tc.eta_bat * (j_bat - 0.0), 0, tc.lambda_max)
-        if "cmp" in active:
-            self.lam[1] = np.clip(self.lam[1] + tc.eta_cmp * (j_cmp - cfg.cmp_budget), 0, tc.lambda_max)
+        for k, name in enumerate(("bat", "cmp")):
+            if name in active:
+                self.lam[k] = lam[k]
 
     # --- loop ----------------------------------------------------------------------
     def train_iteration(self, it: int) -> dict:

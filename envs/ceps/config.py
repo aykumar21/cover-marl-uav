@@ -59,6 +59,10 @@ class CEPSConfig:
     # --- objective (proposal, Sec. 5) ---------------------------------------
     conf_reward: float = 20.0          # TBD: r_conf per confirmed true event (x zone weight / max weight);
                                         #   raised from 5 after the first CPU trial (verifying did not pay)
+    threat_weight: float = 0.5          # TBD: per-second penalty per active, unconfirmed real event
+                                        #   (x zone weight / max weight); ground truth, training only.
+                                        #   0.5 from experiments/reward_check.py: smallest round value
+                                        #   at which SSP clearly out-ranks the trial-3 policy (+90)
     verified_quiet_weight: float = 0.1  # TBD: weight of verified age on cells that are neither critical
                                         #   (top zone weight) nor alarmed; 1.0 = original uniform term
     cmp_budget: float = 0.05            # TBD(Phase 1): b_cmp, allowed share of time running L1
@@ -145,6 +149,8 @@ class CEPSConfig:
             raise ValueError("need 0 < return_band <= 1")
         if not 0.0 < self.gamma <= 1.0 or not 0.0 <= self.cmp_budget <= 1.0:
             raise ValueError("need gamma in (0, 1] and cmp_budget in [0, 1]")
+        if self.threat_weight < 0.0:
+            raise ValueError("threat_weight must be >= 0")
         if not 0.0 <= self.verified_quiet_weight <= 1.0:
             raise ValueError("verified_quiet_weight must be in [0, 1]")
         if not self.zones:

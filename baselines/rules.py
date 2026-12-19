@@ -133,4 +133,13 @@ class AuctionSSP(AuctionAlwaysL1):
         return None
 
 
+class AuctionScreenOnly(AuctionAlwaysL1):
+    """Reference for reward checks (not a proposal baseline): B2's movement, never looks closer."""
+    name = "auction_screen_only"
+
+    def gate(self, i, uav, belief, mask, env) -> int | None:
+        return None
+
+
 BASELINES = {p.name: p for p in (LawnmowerAlwaysL1, AuctionAlwaysL1, AuctionSSP)}
+REFERENCE = {AuctionScreenOnly.name: AuctionScreenOnly}

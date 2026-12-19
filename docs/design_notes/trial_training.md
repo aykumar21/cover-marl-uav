@@ -95,3 +95,42 @@ RETURN_HOME, sampled policy, 15 held-out episodes: offered 106 times, chosen 10 
 - **Battery constraint: fixed.** Forced returns 0.5 → 0 (sampled), both constraints are now met by the sampled policy, and screening is far better than every baseline.
 - **Oscillation: slowed, not removed.** λ_cmp now swings with a ~450-episode period; L1 duty and confirmations follow it. Plain dual ascent does this; a PID Lagrangian (Stooke, Achiam & Abbeel, ICML 2020) adds the damping term.
 - **Reward ranks methods differently from the headline metrics.** Within the compute budget, the trained policy has a higher return than SSP (−406 vs −433) while confirming a third as many events (0.14 vs 0.42). So the reward, as tuned, prefers "screen everything, rarely confirm" over SSP's selective confirmation. A policy optimising it will not win H1 on confirmation latency / missed events, however long it trains. Options: (a) a ground-truth *threat-exposure* term in the reward, −Σ_{active unconfirmed events} w_e / w_max per second (dense, uses privileged information only in training, aligned with latency and missed-event metrics); (b) larger r_conf; (c) warm-start the actor by imitating SSP, then fine-tune with RL.
+
+
+---
+
+# Reward-ranking check and trial 4 (same budget, 23 min)
+
+## Reward-ranking check (`experiments/reward_check.py`, 20 held-out seeds)
+Rule policies behave the same under any reward, so their episodes' reward components (age penalty, confirmation bonus, threat exposure) are recorded once and re-weighted offline.
+
+| threat_weight | SSP − screen-only | SSP − trial-3 policy |
+|---|---|---|
+| 0 | +57 | **−17** |
+| 0.25 | +165 | +37 |
+| **0.5** | +271 | **+90** |
+| 1.0 | +487 | +200 |
+
+Correction to the trial-3 reading: even without the threat term the reward ranks SSP above a policy that never verifies. What it under-valued was confirming *relative to screening*: the trial-3 policy screens far better (108 s vs 199 s) and confirms a little, which outscored SSP. threat_weight = 0.5 is the smallest round value at which SSP clearly out-ranks it, while the exposure part (~230 per episode for SSP) stays below the age penalty (~430).
+
+## Trial 4 changes
+1. Threat-exposure term: −0.5 · Σ_{active unconfirmed real events} w_e / w_max per second (ground truth, training only).
+2. PID Lagrangian (Stooke et al. 2020): Ki = old dual step, Kp = 10 (compute) / 5 (battery), cost EMA 0.7.
+
+![trial 4](../trial4_training_curves.png)
+
+| 30 held-out seeds (IQM) | SSP | Trial 4 greedy | Trial 4 sampled |
+|---|---|---|---|
+| episode return (threat 0.5) | **−621** | −840 | −704 |
+| confirmed rate | **0.42** | 0.00 | 0.12 |
+| missed-event rate | **0.36** | 1.00 | 0.75 |
+| L1 duty (budget 0.05) | 0.03 | 0.00 | 0.06 |
+| forced returns / episode | **0** | 0.31 | 0.44 |
+
+**Gate 3 failed.** The reward now ranks SSP first (as intended), but the policy does not improve under it: the return is flat for the whole run. The PID terms did damp the L1-duty swings (0.03–0.07 instead of 0.01–0.08); forced returns are noisy (λ_bat at its cap again).
+
+## Root cause: the policy cannot see the alarms it chooses between
+VERIFY_k targets the k-th nearest alarm in the UAV's belief, but the actor sees alarms only as pixels of its 11 × 11 (110 m) local window. Measured over 10 episodes: **72 % of VERIFY-slot targets are outside the window**, and so are 72 % of the *repeated* alarms (the ones SSP verifies). SSP decides per candidate from exactly that evidence (repeated? am I the closest UAV?); the actor cannot. This also explains why no reward change raised confirmations, and it would defeat an SSP-imitation warm start too (the imitated decisions depend on unobserved inputs).
+
+## Fix for trial 5 (last CPU trial)
+Target-centric slot features in the actor observation: for each VERIFY slot k, [present, dx, dy, travel time, repeated-alarm flag, zone weight, alarm age, a closer teammate is known]. The action menu stays the same; slot k's features describe exactly the target that VERIFY_k flies to.

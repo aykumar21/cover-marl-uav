@@ -14,11 +14,14 @@ Reward (proposal, Sec. 5, with the verified term focused after the first trial):
     r_t = - beta       * sum_c w_c As_c / sum_c w_c
           - (1 - beta) * sum_c w_c m_c (1 + kappa * alarm_c) Av_c / sum_c w_c m_c
           + conf_reward * sum_{confirmed true events e} w_e / w_max
+          - threat_weight * sum_{active, unconfirmed true events e} w_e / w_max   (threat exposure)
 with As, Av the ages normalised by A_max, and m_c = 1 on critical (top-weight) or alarmed
 cells, verified_quiet_weight elsewhere: verified freshness counts where a threat is
 plausible. Each term is normalised by its own weight sum, so the age part lies in
 [-(beta + (1-beta)(1+kappa)), 0]. With verified_quiet_weight = 1 this is the proposal's
-original formula.
+original formula. Threat exposure uses ground truth (hidden events): allowed in the reward
+because only training sees it (CTDE); it makes the reward dense in exactly what the
+confirmation-latency and missed-event metrics measure.
 Costs per UAV per tick (constraints of MAPPO-Lagrangian):
     bat = 1 on the tick the reserve rule takes over (a forced return: the policy
           did not choose RETURN_HOME in time). Feasible at 0: returning a little
@@ -95,6 +98,8 @@ class Metrics:
     belief_err: list = field(default_factory=list)
     age_penalty: list = field(default_factory=list)
     rewards: list = field(default_factory=list)
+    conf_bonus_sum: float = 0.0       # reward components, to re-weight offline (experiments/reward_check.py)
+    exposure_sum: float = 0.0
     w_verified_age: list = field(default_factory=list)   # priority-weighted mean verified age (steps)
     w_screened_age: list = field(default_factory=list)
     crit_verified_age: list = field(default_factory=list)  # mean verified age over top-weight cells
@@ -189,7 +194,7 @@ class CEPSSim:
                 self.false_seen |= false
                 m.false_alarms += int((false & ~aoi.alarm).sum())
                 self.beliefs[i].observe(t, fp, none, hits | false)
-        conf_bonus, n_conf = 0.0, 0
+        conf_bonus, n_conf, exposure = 0.0, 0, 0.0
         for e in self.events.events:
             if e.active(t):
                 if new_alarms[e.row, e.col] and e.t_screened is None:
@@ -199,6 +204,8 @@ class CEPSSim:
                     e.t_screened = t if e.t_screened is None else e.t_screened
                     conf_bonus += site.weight[e.row, e.col] / site.weight.max()
                     n_conf += 1
+                else:
+                    exposure += site.weight[e.row, e.col] / site.weight.max()
         aoi.step(screened, verified)                     # valid looks clear alarms ...
         aoi.raise_alarms(new_alarms & ~verified)         # ... then this tick's L0 hits raise new ones
         self.false_seen &= aoi.alarm
@@ -216,7 +223,9 @@ class CEPSSim:
         m.link_steps += int(np.triu(self.adj).sum())
         m.l1_steps += int(cost_cmp.sum())
         self.t += 1
-        reward = -pen + cfg.conf_reward * conf_bonus
+        reward = -pen + cfg.conf_reward * conf_bonus - cfg.threat_weight * exposure
+        m.conf_bonus_sum += conf_bonus
+        m.exposure_sum += exposure
         m.rewards.append(reward)
         return TickResult(reward, pen, n_conf, cost_bat, cost_cmp, self.adj)
 
@@ -250,6 +259,8 @@ class CEPSSim:
         s["close_looks"] = m.looks
         s["redundant_look_rate"] = round(m.redundant_cells / m.look_cells, 3) if m.look_cells else 0.0
         s["episode_return"] = round(float(np.sum(m.rewards)), 2)
+        s["return_parts"] = {"age_penalty": round(float(np.sum(m.age_penalty)), 3),
+                             "conf_bonus": round(m.conf_bonus_sum, 4), "exposure": round(m.exposure_sum, 3)}
         s["team_energy_kj"] = round(sum(m.energy_kj.values()), 1)
         s["mean_links"] = round(m.link_steps / max(1, self.t), 2)
         return s
