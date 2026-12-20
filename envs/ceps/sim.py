@@ -172,6 +172,8 @@ class CEPSSim:
                 m.energy_kj[key] += used
                 m.steps_below_reserve += int(d.battery.below_reserve(cfg) and d.h > 1.0)
             cost_cmp[i] = float(l1_on)
+            if l1_on:
+                d.last_l1_t = t
             new_look = valid and not self.was_valid[i]
             self.was_valid[i] = valid
             self.beliefs[i].report_self(i, t, d.x, d.y, d.h, d.battery.soc)

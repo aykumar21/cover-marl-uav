@@ -115,20 +115,17 @@ class AuctionSSP(AuctionAlwaysL1):
         cfg = env.cfg
         # SSP duty bound 1/K <= budget, here: refresh looks use at most half the L1 budget
         self.t_ref = LOOK_L1_S / (0.5 * cfg.cmp_budget)
-        self.last_l1 = [0.0] * env.n_agents
 
     def gate(self, i, uav, belief, mask, env) -> int | None:
+        """Stateless: the refresh timer reads the UAV's true last L1 time, so the same
+        object can act as a baseline or advise another policy (cover/advice.py)."""
         sim, cfg = env.sim, env.cfg
-        if uav.h <= cfg.h_v_m:
-            self.last_l1[i] = sim.t
         a = alarm_slot_won(i, uav, belief, mask, env, only=belief.repeated_alarm())   # R1
         if a is not None:
-            self.last_l1[i] = sim.t
             return a
         r, c = sim.site.cell_of(uav.x, uav.y)                                        # R3
         top = sim.site.weight[r, c] >= sim.site.weight.max()
-        if top and sim.t - self.last_l1[i] >= self.t_ref and mask[inspect_action(cfg)]:
-            self.last_l1[i] = sim.t
+        if top and sim.t - uav.last_l1_t >= self.t_ref and mask[inspect_action(cfg)]:
             return inspect_action(cfg)
         return None
 

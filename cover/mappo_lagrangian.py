@@ -24,6 +24,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from cover.advice import SSPAdvisor, augment
 from envs.ceps.config import CEPSConfig
 from envs.ceps.env import CEPSEnv
 
@@ -52,6 +53,9 @@ class TrainConfig:
     cost_ema: float = 0.7              # smoothing of the per-iteration cost estimates
     lambda_max: float = 10.0
     constraints: str = "bat,cmp"       # which multipliers are learned; others stay 0 (ablations)
+    advice: bool = False               # hybrid A: SSP's recommended action as an extra actor input
+    kickstart_coef: float = 0.0        # hybrid B: initial weight of -log pi(a_SSP | o)
+    kickstart_frac: float = 0.5        # ... fading linearly to 0 over this share of iterations
     seed: int = 0
     train_seed_offset: int = 0         # env seeds 0.. for training; evaluation uses 1000+
     log_every: int = 1
@@ -89,6 +93,7 @@ class Buffer:
     mask: list = field(default_factory=list)
     act: list = field(default_factory=list)
     logp: list = field(default_factory=list)
+    teacher: list = field(default_factory=list)   # SSP's action at this decision
     adv: list = field(default_factory=list)       # (3,) per transition: r, bat, cmp
     ret: list = field(default_factory=list)       # (3,)
 
@@ -100,8 +105,11 @@ class MAPPOLagrangian:
         self.rng = np.random.default_rng(self.tc.seed)
         self.env = CEPSEnv(self.cfg)
         e = self.env
-        self.actor = Actor(e.obs_dim, e.n_actions, self.tc.hidden)
-        self.critic = Critic(e.state_dim + e.obs_dim, self.tc.hidden)
+        self.advisor = SSPAdvisor() if (self.tc.advice or self.tc.kickstart_coef > 0) else None
+        self.in_dim = e.obs_dim + (e.n_actions if self.tc.advice else 0)
+        self.actor = Actor(self.in_dim, e.n_actions, self.tc.hidden)
+        self.critic = Critic(e.state_dim + self.in_dim, self.tc.hidden)
+        self.iteration = 0
         self.opt_a = torch.optim.Adam(self.actor.parameters(), lr=self.tc.lr_actor)
         self.opt_c = torch.optim.Adam(self.critic.parameters(), lr=self.tc.lr_critic)
         self.lam = np.zeros(2)                    # [bat, cmp]
@@ -114,10 +122,17 @@ class MAPPOLagrangian:
     def collect_episode(self, seed: int, buf: Buffer) -> dict:
         env, tc, cfg = self.env, self.tc, self.cfg
         obs, info = env.reset(seed)
+        if self.advisor:
+            self.advisor.reset(env)
         n = env.n_agents
         traj = [[] for _ in range(n)]             # per agent: list of transition dicts
         pending: list[dict | None] = [None] * n
         done = False
+        teacher = np.zeros(n, dtype=int)
+        if self.advisor:
+            teacher = self.advisor.actions(env, info)
+            if tc.advice:
+                obs = augment(obs, self.advisor.onehot(env, teacher))
         while not done:
             acts = np.zeros(n, dtype=int)
             ready = np.flatnonzero(info["ready"])
@@ -130,8 +145,13 @@ class MAPPOLagrangian:
             for k, i in enumerate(ready):
                 acts[i] = int(a[k])
                 pending[i] = {"obs": obs[i], "crit": np.concatenate([state, obs[i]]),
-                              "mask": info["mask"][i], "act": int(a[k]), "logp": float(lp[k])}
+                              "mask": info["mask"][i], "act": int(a[k]), "logp": float(lp[k]),
+                              "teacher": int(teacher[i])}
             obs, r, c, tau, done, info = env.step(acts)
+            if self.advisor and not done:
+                teacher = self.advisor.actions(env, info)
+            if tc.advice:
+                obs = augment(obs, self.advisor.onehot(env, teacher))
             for i in np.flatnonzero(info["ready"]):
                 if pending[i] is None:
                     continue
@@ -165,7 +185,7 @@ class MAPPOLagrangian:
                 adv[k] = running
             for k, t in enumerate(seq):
                 buf.obs.append(t["obs"]); buf.crit.append(t["crit"]); buf.mask.append(t["mask"])
-                buf.act.append(t["act"]); buf.logp.append(t["logp"])
+                buf.act.append(t["act"]); buf.logp.append(t["logp"]); buf.teacher.append(t["teacher"])
                 buf.adv.append(adv[k]); buf.ret.append(adv[k] + v[k])
 
     # --- update --------------------------------------------------------------------
@@ -176,13 +196,16 @@ class MAPPOLagrangian:
         mask = torch.as_tensor(np.stack(buf.mask))
         act = torch.as_tensor(buf.act)
         old_lp = torch.as_tensor(buf.logp, dtype=torch.float32)
+        teacher = torch.as_tensor(buf.teacher)
+        frac = self.iteration / max(1.0, tc.kickstart_frac * tc.iterations)
+        beta = tc.kickstart_coef * max(0.0, 1.0 - frac)
         adv3 = torch.as_tensor(np.stack(buf.adv), dtype=torch.float32)
         ret3 = torch.as_tensor(np.stack(buf.ret), dtype=torch.float32)
         lb, lc = self.lam
         adv = (adv3[:, 0] - lb * adv3[:, 1] - lc * adv3[:, 2]) / (1.0 + lb + lc)
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         n = len(act)
-        stats = {"policy_loss": 0.0, "value_loss": 0.0, "entropy": 0.0, "approx_kl": 0.0}
+        stats = {"policy_loss": 0.0, "value_loss": 0.0, "entropy": 0.0, "approx_kl": 0.0, "kickstart": 0.0}
         steps = 0
         for _ in range(tc.ppo_epochs):
             for idx in torch.randperm(n).split(tc.minibatch):
@@ -191,8 +214,9 @@ class MAPPOLagrangian:
                 ratio = torch.exp(lp - old_lp[idx])
                 pl = -torch.min(ratio * adv[idx], ratio.clamp(1 - tc.clip, 1 + tc.clip) * adv[idx]).mean()
                 ent = d.entropy().mean()
+                ks = -d.log_prob(teacher[idx]).mean() if beta > 0 else torch.zeros(())
                 self.opt_a.zero_grad()
-                (pl - tc.entropy_coef * ent).backward()
+                (pl - tc.entropy_coef * ent + beta * ks).backward()
                 nn.utils.clip_grad_norm_(self.actor.parameters(), tc.max_grad_norm)
                 self.opt_a.step()
                 vl = ((self.critic(crit[idx]) - ret3[idx]) ** 2).mean()
@@ -202,8 +226,10 @@ class MAPPOLagrangian:
                 self.opt_c.step()
                 stats["policy_loss"] += pl.item(); stats["value_loss"] += vl.item()
                 stats["entropy"] += ent.item(); stats["approx_kl"] += (old_lp[idx] - lp).mean().item()
+                stats["kickstart"] += ks.item()
                 steps += 1
-        return {k: v / steps for k, v in stats.items()} | {"transitions": n}
+        agree = float((teacher == act).float().mean())         # share of sampled actions = SSP's
+        return {k: v / steps for k, v in stats.items()} | {"transitions": n, "beta_kick": beta, "ssp_agree": agree}
 
     def dual_update(self, summaries: list[dict]) -> None:
         tc, cfg = self.tc, self.cfg
@@ -228,6 +254,7 @@ class MAPPOLagrangian:
         for e in range(self.tc.episodes_per_iter):
             seed = self.tc.train_seed_offset + it * self.tc.episodes_per_iter + e
             summaries.append(self.collect_episode(seed, buf))
+        self.iteration = it
         stats = self.update(buf)
         self.dual_update(summaries)
         mean = lambda k: float(np.mean([s[k] for s in summaries if s[k] is not None])) \
@@ -245,5 +272,5 @@ class MAPPOLagrangian:
     def save(self, path: str) -> None:
         torch.save({"actor": self.actor.state_dict(), "critic": self.critic.state_dict(),
                     "lambda": self.lam, "episodes": self.episodes_done,
-                    "obs_dim": self.env.obs_dim, "n_actions": self.env.n_actions,
-                    "hidden": self.tc.hidden}, path)
+                    "obs_dim": self.in_dim, "n_actions": self.env.n_actions,
+                    "hidden": self.tc.hidden, "advice": self.tc.advice}, path)

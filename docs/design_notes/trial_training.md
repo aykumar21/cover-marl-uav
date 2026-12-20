@@ -175,3 +175,45 @@ The decisive blocker (actor blind to the VERIFY targets) is fixed: with slot fea
 | 2 | Dual oscillation | smaller step, then PID Lagrangian |
 | 3 | Reward ranked "screen well, rarely confirm" above SSP | threat-exposure term (weight from reward_check) |
 | 4 | 72 % of VERIFY targets invisible to the actor | slot features |
+
+
+---
+
+# Trial 6: hybrid CoVeR (SSP advice + kickstarting), vs trial 5 at equal budget (31 min)
+
+Only change from trial 5: (A) SSP's recommended action as a one-hot actor input (obs + 14), (B) kickstarting loss −β·log π(a_SSP | o), β = 1 → 0 linearly over the first 120 of 240 iterations (Schmitt et al. 2018); the second half is pure MAPPO-Lagrangian. SSP was made stateless (its refresh timer reads the UAV's true last L1 time) so it can advise without side effects; its baseline results are unchanged (confirmed 0.42, missed 0.36, L1 0.03, latency 56 s).
+
+![trial 6](../trial6_training_curves.png)
+
+Training, trial 5 → trial 6 (means per 30 iterations):
+
+| iterations | β | agree with SSP | confirmed T5 / T6 | forced T5 / T6 | return T5 / T6 |
+|---|---|---|---|---|---|
+| 0–30 | 0.88 | 0.60 | 0.17 / 0.45 | 0.17 / 0.13 | −771 / −615 |
+| 60–90 | 0.38 | 0.99 | 0.13 / 0.46 | 0.11 / 0.03 | −776 / −615 |
+| 120–150 | 0 | 0.68 | 0.20 / 0.53 | 0.17 / 0.15 | −776 / −591 |
+| 210–240 | 0 | 0.55 | 0.29 / **0.59** | 0.29 / 0.25 | −737 / **−581** |
+
+Three phases: (1) the policy becomes a near-copy of SSP (entropy → ~0, 99 % agreement); (2) at β = 0 entropy recovers to ~1.2 and agreement falls to 55 %; (3) confirmations and return keep improving past SSP, while forced returns reappear (~0.2, λ_bat back at its cap).
+
+## Held-out evaluation (30 seeds, IQM [95 % bootstrap CI])
+| | SSP | T5 sampled | **T6 sampled** | T6 greedy |
+|---|---|---|---|---|
+| confirmed rate | 0.42 [0.34, 0.50] | 0.29 | **0.51** [0.44, 0.57] | 0.52 [0.42, 0.62] |
+| missed-event rate | 0.36 [0.25, 0.44] | 0.52 | **0.16** [0.05, 0.30] | 0.17 [0.06, 0.32] |
+| screened AoI (s) | 202 [187, 220] | 227 | **140** [134, 148] | 170 |
+| critical verified AoI (s) | 531 [528, 534] | 536 | 525 [519, 531] | 540 |
+| confirmation latency (s) | **56** [42, 76] | 112 | 71 [59, 89] | 62 |
+| L1 duty (budget 0.05) | 0.03 | 0.07 | 0.05 | **0.02** |
+| forced returns / episode | **0** | 0.25 | **0.00** [0.00, 0.06] | 0.25 |
+| team energy (kJ) | **254** | 285 | 271 | 263 |
+| return (threat 0.5) | −621 [−670, −580] | −686 | **−555** [−592, −523] | −573 |
+
+## Reading
+- The hybrid beats SSP on confirmations (+21 %), missed events (−56 %), screened AoI (−31 %) and return, within both constraints (sampled policy). After the teacher was switched off, the policy moved away from SSP (55 % agreement) *and* improved, so the gain is not SSP plus noise.
+- It is worse than SSP on confirmation latency (71 vs 56 s; CIs overlap) and energy (+7 %). Part of the latency difference is selection: the hybrid confirms more events, including later-detected ones, which raises the mean over confirmed events. To be checked with a latency metric that charges missed events (e.g. time-to-confirm with misses at the event duration).
+- Greedy evaluation no longer collapses (0.52 confirmed), unlike trials 1–5.
+- Battery: forced returns return once the teacher fades (training 0.25, greedy 0.25, sampled 0.00 with a wide CI). Same open item as trial 5: λ_bat saturates at its cap.
+
+## Caveats
+One training seed; ~2 % of a normal run; placeholder detection curves; CIs are over evaluation episodes, not training seeds; several metrics compared without multiple-comparison correction. This is evidence that the hybrid is worth carrying to the server as a method, not a thesis result.

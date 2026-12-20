@@ -42,6 +42,7 @@ class UAV:
     macro: int = -1            # current macro-action id (-1: none / scripted)
     macro_target: tuple | None = None   # (row, col) of a VERIFY target
     trips_home: int = 0        # every go_home(), forced or chosen
+    last_l1_t: float = 0.0     # last tick L1 ran (h <= h_v), set by the sim
 
     @classmethod
     def from_config(cls, name: str, cfg: CEPSConfig, **kw) -> "UAV":

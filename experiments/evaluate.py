@@ -64,14 +64,26 @@ class LearnedPolicy(Policy):
         self.actor.load_state_dict(ck["actor"])
         self.actor.eval()
         self.greedy = greedy
+        self.advice = bool(ck.get("advice", False))
+        if self.advice:
+            from cover.advice import SSPAdvisor
+            self.advisor = SSPAdvisor()
         self.name = f"cover_learned({path})"
+
+    def reset(self, env) -> None:
+        if self.advice:
+            self.advisor.reset(env)
 
     def act(self, env, info) -> np.ndarray:
         torch = self.torch
         acts = np.zeros(env.n_agents, dtype=int)
         ready = np.flatnonzero(info["ready"])
         if ready.size:
-            obs = torch.as_tensor(np.stack([env.sim.obs(i) for i in ready]))
+            obs = np.stack([env.sim.obs(i) for i in range(env.n_agents)])
+            if self.advice:
+                from cover.advice import augment
+                obs = augment(obs, self.advisor.onehot(env, self.advisor.actions(env, info)))
+            obs = torch.as_tensor(obs[ready])
             with torch.no_grad():
                 d = self.actor.dist(obs, torch.as_tensor(info["mask"][ready]))
                 a = d.probs.argmax(-1) if self.greedy else d.sample()
