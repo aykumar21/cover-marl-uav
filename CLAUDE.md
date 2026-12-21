@@ -32,8 +32,14 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 
 ## Current state (2026-12-21)
 - Environment, baselines, trainer and evaluation done; CPU trials 1–6 found and fixed five design bugs (see `trial_training.md`).
-- **Main method = hybrid CoVeR** (trial 6): beats SSP on confirmations (0.51 vs 0.42), missed events (0.16 vs 0.36) and screened AoI (140 vs 202 s) within both constraints; worse latency (71 vs 56 s) and +7 % energy. One seed, ~2 % of a full run, placeholder detection curves: evidence, not a thesis result.
-- Suspect class: people only (`threat_model.md`). Headline metrics proposed: confirmation latency, missed-event rate, critical-zone verified AoI (site-wide verified AoI saturates).
+- **Proposed main method = hybrid CoVeR** (trial 6; pending Ayush's confirmation, see Open decisions): beats SSP on confirmations (0.51 vs 0.42), missed events (0.16 vs 0.36) and screened AoI (140 vs 202 s) within both constraints; worse latency (71 vs 56 s) and +7 % energy. One seed, ~2 % of a full run, placeholder detection curves: evidence, not a thesis result.
+- Decided: suspect class is people only (`threat_model.md`); training in the fast 2-D simulator (Layer A), Gazebo only for testing a trained policy (Layer B).
+
+## Open decisions: ask Ayush, don't assume
+1. **Main method:** hybrid CoVeR (SSP advice + kickstarting) as the thesis method, with pure MAPPO-L and SSP as comparisons and hybrid-without-kickstarting as an ablation. Proposed after trial 6, not yet confirmed.
+2. **Headline metrics:** confirmation latency + missed-event rate + critical-zone verified AoI, with site-wide verified AoI secondary (it saturates near the 600 s cap; `baselines.md`). Proposed, not yet confirmed.
+3. **Proposal text out of date** (the PDF/LaTeX live outside this repo and are updated in the claude.ai chat): battery constraint is now "reserve-rule interventions (forced returns)" with a RETURN_HOME action; reward has a focused verified term and a threat-exposure term; actions now include INSPECT and RETURN_HOME (14); hybrid method if decision 1 is confirmed.
+4. **Placeholder values** (`# TBD` in `config.py`): detection curves, false-alarm rate, Jetson power and the compute budget wait for Phase 1 measurements (L0 ResNet-18 still needs a dataset and training; L1 YOLO11s exists). No thesis results from placeholder-trained policies.
 
 ## Next (Task 9: server training)
 - Parallel environments (multiprocessing; one env per core), 5 training seeds, logging, checkpoints.
