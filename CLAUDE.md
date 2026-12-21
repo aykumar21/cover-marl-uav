@@ -1,0 +1,47 @@
+# CLAUDE.md: CoVeR (cover-marl-uav)
+
+Research code for **CoVeR**: cooperative coverage–verification scheduling for energy-constrained edge-AI UAV teams (Ayush Kumar, NCCU ESL Lab). Teams screen a critical-infrastructure site at 60 m (L0, ResNet-18) and decide **when to look closer** at 20 m (L1, YOLO11s-VisDrone), under battery and compute constraints. Method: constrained Dec-POMDP, asynchronous macro-actions, MAPPO-Lagrangian (CTDE), hybrid with the SSP cascade rule from the earlier SAR Drone work.
+
+## How we work (the owner's conventions)
+- Small tasks. Before implementing, explain the design choice and the alternatives (why / why not); wait for agreement on anything that changes the method, the reward, the metrics or the proposal.
+- Every small change: run the tests, commit with a clear message ("Task N: …" style), push.
+- `git fetch` before pushing; if `main` moved, rebase on it. Another Claude session (claude.ai chat) may also push docs; only one session edits code at a time.
+- Keep the README short. Design decisions and their justification go in `docs/design_notes/<topic>.md`, not in the README.
+- Every assumed number lives in `envs/ceps/config.py` with a `# TBD` comment until measured (Phase 1 calibration). Don't hard-code constants elsewhere.
+- Report results honestly: IQM with 95 % bootstrap CIs over held-out seeds (1000+), note what is placeholder, what is one seed, what got worse.
+
+## Layout
+- `envs/ceps/`: Layer A simulator. `config.py` (all parameters), `site.py` (400×400 m site, 10 m cells, zones and weights), `aoi.py` (screened/verified age), `events.py` (intrusions), `detection.py` (placeholder P_d curves), `energy.py` (Zeng 2019 power, battery, reserve rule, `energy_margin`), `comms.py` (per-UAV timestamp beliefs, 150 m radio, gossip), `observation.py` (actor obs 964, critic state 8030), `actions.py` (14 macro-actions + masks), `uav.py` (kinematics), `sim.py` (world tick, reward, costs, metrics), `env.py` (asynchronous semi-MDP `reset`/`step`).
+- `baselines/`: rule baselines (lawnmower, auction, auction+SSP) on the same actions and observations.
+- `cover/`: `mappo_lagrangian.py` (shared masked actor, centralised critic with reward + 2 cost heads, semi-MDP GAE, PPO, PID Lagrangian, kickstarting), `advice.py` (SSP as teacher).
+- `experiments/`: `train.py`, `evaluate.py`, `reward_check.py`, `plot_training.py`, `visualize_episode.py`, `random_rollout.py`.
+- `perception/`, `px4_bridge/`, `models/`: imported from earlier projects (see `PROVENANCE.md`); used in Layer B (Gazebo/PX4/Jetson), not in training.
+- `docs/design_notes/`: one note per decision; `trial_training.md` has the CPU trial history (trials 1–6).
+
+## Commands
+```bash
+source .venv/bin/activate
+pytest -q                                                   # ~90 tests, ~20 s
+python -m experiments.train 240 8 runs/<name> 0 bat,cmp both   # hybrid CoVeR (SSP advice + kickstarting)
+python -m experiments.train 240 8 runs/<name> 0 bat,cmp none   # pure MAPPO-Lagrangian
+python -m experiments.evaluate auction_ssp,runs/<name>/actor.pt:sample 30
+python -m experiments.reward_check 20                       # reward must rank SSP above screen-only
+python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat0.5
+```
+`runs/` and `results/` are git-ignored.
+
+## Current state (2026-12-21)
+- Environment, baselines, trainer and evaluation done; CPU trials 1–6 found and fixed five design bugs (see `trial_training.md`).
+- **Main method = hybrid CoVeR** (trial 6): beats SSP on confirmations (0.51 vs 0.42), missed events (0.16 vs 0.36) and screened AoI (140 vs 202 s) within both constraints; worse latency (71 vs 56 s) and +7 % energy. One seed, ~2 % of a full run, placeholder detection curves: evidence, not a thesis result.
+- Suspect class: people only (`threat_model.md`). Headline metrics proposed: confirmation latency, missed-event rate, critical-zone verified AoI (site-wide verified AoI saturates).
+
+## Next (Task 9: server training)
+- Parallel environments (multiprocessing; one env per core), 5 training seeds, logging, checkpoints.
+- Sweep first: battery multiplier cap / battery cost scale (λ_bat saturates at 10 in trials 5–6), kickstart fade length.
+- Latency metric that also charges missed events (fairer than the mean over confirmed events).
+- Compare under equal budget: SSP, pure MAPPO-L, hybrid, hybrid without kickstarting.
+
+## Server notes (esl, Ubuntu 22.04)
+- Work under `/mnt/8tb_hdd/ayush` (home, 8 TB drive). The root disk `/` is full: don't write to `/tmp` or `/usr` (no `apt install`).
+- `~/.bashrc` sets `CLAUDE_CODE_TMPDIR` and `TMPDIR` to folders under `~/.cache/`. Use `PIP_CACHE_DIR=$HOME/.cache/pip` if pip runs out of space.
+- Git pushes use a repo-only deploy key (`Host github-cover` in `~/.ssh/config`).

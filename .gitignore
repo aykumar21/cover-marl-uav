@@ -33,3 +33,7 @@ data/
 
 # Evaluation outputs (regenerate with python -m experiments.evaluate)
 results/
+
+# Claude Code session folders and pytest fallback temp dirs (full /tmp on the server)
+.claude/
+pytest-of-*/
