@@ -18,6 +18,7 @@ Episodes end at the 600 s time limit (truncation), so the last value is bootstra
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass, field, fields
 
@@ -303,6 +304,26 @@ class MAPPOLagrangian:
     def close(self) -> None:
         if self.pool:
             self.pool.close()
+
+    def checkpoint(self, path: str, next_iteration: int) -> None:
+        """Everything training depends on, so that a resumed run equals an uninterrupted one.
+        Written to a temporary file first: a crash while saving keeps the previous checkpoint."""
+        torch.save({"next_iteration": next_iteration, "episodes": self.episodes_done,
+                    "actor": self.actor.state_dict(), "critic": self.critic.state_dict(),
+                    "opt_a": self.opt_a.state_dict(), "opt_c": self.opt_c.state_dict(),
+                    "lam": self.lam, "integral": self._integral, "j_ema": self._j_ema,
+                    "torch_rng": torch.get_rng_state()}, path + ".tmp")
+        os.replace(path + ".tmp", path)
+
+    def restore(self, path: str) -> int:
+        """Load a checkpoint; returns the iteration to continue with."""
+        ck = torch.load(path, map_location="cpu", weights_only=False)
+        for name in ("actor", "critic", "opt_a", "opt_c"):
+            getattr(self, name).load_state_dict(ck[name])
+        self.lam, self._integral, self._j_ema = ck["lam"], ck["integral"], ck["j_ema"]
+        self.episodes_done = ck["episodes"]
+        torch.set_rng_state(ck["torch_rng"])
+        return ck["next_iteration"]
 
     def save(self, path: str) -> None:
         cpu = lambda net: {k: v.cpu() for k, v in net.state_dict().items()}

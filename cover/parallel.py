@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import pickle
+import signal
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 
@@ -24,6 +25,7 @@ def _init(cfg, tc) -> None:
     global _algo
     from cover.mappo_lagrangian import MAPPOLagrangian
     torch.set_num_threads(1)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)        # Ctrl-C: the trainer stops and closes the pool
     _algo = MAPPOLagrangian(cfg, replace(tc, workers=0, device="cpu"))
 
 
