@@ -13,7 +13,7 @@ Research code for **CoVeR**: cooperative coverage–verification scheduling for 
 ## Layout
 - `envs/ceps/`: Layer A simulator. `config.py` (all parameters), `site.py` (400×400 m site, 10 m cells, zones and weights), `aoi.py` (screened/verified age), `events.py` (intrusions), `detection.py` (placeholder P_d curves), `energy.py` (Zeng 2019 power, battery, reserve rule, `energy_margin`), `comms.py` (per-UAV timestamp beliefs, 150 m radio, gossip), `observation.py` (actor obs 964, critic state 8030), `actions.py` (14 macro-actions + masks), `uav.py` (kinematics), `sim.py` (world tick, reward, costs, metrics), `env.py` (asynchronous semi-MDP `reset`/`step`).
 - `baselines/`: rule baselines (lawnmower, auction, auction+SSP) on the same actions and observations.
-- `cover/`: `mappo_lagrangian.py` (shared masked actor, centralised critic with reward + 2 cost heads, semi-MDP GAE, PPO, PID Lagrangian, kickstarting), `advice.py` (SSP as teacher).
+- `cover/`: `mappo_lagrangian.py` (shared masked actor, centralised critic with reward + 2 cost heads, semi-MDP GAE, PPO, PID Lagrangian, kickstarting), `advice.py` (SSP as teacher), `parallel.py` (worker processes for episode collection).
 - `experiments/`: `train.py`, `evaluate.py`, `reward_check.py`, `plot_training.py`, `visualize_episode.py`, `random_rollout.py`.
 - `perception/`, `px4_bridge/`, `models/`: imported from earlier projects (see `PROVENANCE.md`); used in Layer B (Gazebo/PX4/Jetson), not in training.
 - `docs/design_notes/`: one note per decision; `trial_training.md` has the CPU trial history (trials 1–6).
@@ -24,6 +24,7 @@ source .venv/bin/activate
 pytest -q                                                   # ~90 tests, ~20 s
 python -m experiments.train 240 8 runs/<name> 0 bat,cmp both   # hybrid CoVeR (SSP advice + kickstarting)
 python -m experiments.train 240 8 runs/<name> 0 bat,cmp none   # pure MAPPO-Lagrangian
+python -m experiments.train 240 8 runs/<name> 0 bat,cmp both 5 cuda   # 5 workers, GPU update; run up to 5 such jobs at once
 python -m experiments.evaluate auction_ssp,runs/<name>/actor.pt:sample 30
 python -m experiments.reward_check 20                       # reward must rank SSP above screen-only
 python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat0.5
@@ -42,7 +43,7 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 4. **Placeholder values** (`# TBD` in `config.py`): detection curves, false-alarm rate, Jetson power and the compute budget wait for Phase 1 measurements (L0 ResNet-18 still needs a dataset and training; L1 YOLO11s exists). No thesis results from placeholder-trained policies.
 
 ## Next (Task 9: server training)
-- Parallel environments (multiprocessing; one env per core), 5 training seeds, logging, checkpoints.
+- Done (9a): parallel collection, see `parallel_training.md`. Still to do: launcher for 5 training seeds, logging, resumable checkpoints.
 - Sweep first: battery multiplier cap / battery cost scale (λ_bat saturates at 10 in trials 5–6), kickstart fade length.
 - Latency metric that also charges missed events (fairer than the mean over confirmed events).
 - Compare under equal budget: SSP, pure MAPPO-L, hybrid, hybrid without kickstarting.

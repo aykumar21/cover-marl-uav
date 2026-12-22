@@ -18,13 +18,15 @@ Episodes end at the 600 s time limit (truncation), so the last value is bootstra
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass, field, fields
 
 import numpy as np
 import torch
 import torch.nn as nn
 
 from cover.advice import SSPAdvisor, augment
+from cover.parallel import EpisodePool
 from envs.ceps.config import CEPSConfig
 from envs.ceps.env import CEPSEnv
 
@@ -59,6 +61,8 @@ class TrainConfig:
     seed: int = 0
     train_seed_offset: int = 0         # env seeds 0.. for training; evaluation uses 1000+
     log_every: int = 1
+    workers: int = 0                   # processes collecting episodes; 0 = in this process
+    device: str = "cpu"                # where the PPO update runs; "cuda" needs workers > 0
 
 
 def mlp(n_in: int, n_out: int, hidden: int) -> nn.Sequential:
@@ -97,18 +101,27 @@ class Buffer:
     adv: list = field(default_factory=list)       # (3,) per transition: r, bat, cmp
     ret: list = field(default_factory=list)       # (3,)
 
+    def stacked(self) -> dict[str, np.ndarray]:
+        return {f.name: np.asarray(getattr(self, f.name)) for f in fields(self)}
+
+    def extend(self, arrays: dict[str, np.ndarray]) -> None:
+        for name, a in arrays.items():
+            getattr(self, name).extend(a)
+
 
 class MAPPOLagrangian:
     def __init__(self, cfg: CEPSConfig | None = None, tc: TrainConfig | None = None):
         self.cfg, self.tc = cfg or CEPSConfig(), tc or TrainConfig()
+        if self.tc.device != "cpu" and self.tc.workers == 0:
+            raise ValueError("device != cpu needs workers > 0 (episodes are collected on the CPU)")
         torch.manual_seed(self.tc.seed)
         self.rng = np.random.default_rng(self.tc.seed)
         self.env = CEPSEnv(self.cfg)
         e = self.env
         self.advisor = SSPAdvisor() if (self.tc.advice or self.tc.kickstart_coef > 0) else None
         self.in_dim = e.obs_dim + (e.n_actions if self.tc.advice else 0)
-        self.actor = Actor(self.in_dim, e.n_actions, self.tc.hidden)
-        self.critic = Critic(e.state_dim + self.in_dim, self.tc.hidden)
+        self.actor = Actor(self.in_dim, e.n_actions, self.tc.hidden).to(self.tc.device)
+        self.critic = Critic(e.state_dim + self.in_dim, self.tc.hidden).to(self.tc.device)
         self.iteration = 0
         self.opt_a = torch.optim.Adam(self.actor.parameters(), lr=self.tc.lr_actor)
         self.opt_c = torch.optim.Adam(self.critic.parameters(), lr=self.tc.lr_critic)
@@ -116,11 +129,15 @@ class MAPPOLagrangian:
         self._integral = np.zeros(2)
         self._j_ema: np.ndarray | None = None
         self.episodes_done = 0
+        self.pool = EpisodePool(self.cfg, self.tc) if self.tc.workers > 0 else None
 
     # --- rollout -------------------------------------------------------------------
     @torch.no_grad()
     def collect_episode(self, seed: int, buf: Buffer) -> dict:
         env, tc, cfg = self.env, self.tc, self.cfg
+        # own action-sampling stream per episode: same episode in any process, in any order
+        gen = torch.Generator().manual_seed(
+            int(np.random.SeedSequence([tc.seed, seed]).generate_state(1, np.uint64)[0] >> np.uint64(1)))
         obs, info = env.reset(seed)
         if self.advisor:
             self.advisor.reset(env)
@@ -139,7 +156,7 @@ class MAPPOLagrangian:
             o = torch.as_tensor(obs[ready])
             m = torch.as_tensor(info["mask"][ready])
             d = self.actor.dist(o, m)
-            a = d.sample()
+            a = torch.multinomial(d.probs, 1, generator=gen).squeeze(1)
             lp = d.log_prob(a)
             state = info["state"]
             for k, i in enumerate(ready):
@@ -164,7 +181,6 @@ class MAPPOLagrangian:
                 pending[i] = None
         self._gae(traj, buf)
         s = env.summary()
-        self.episodes_done += 1
         return s
 
     @torch.no_grad()
@@ -201,6 +217,8 @@ class MAPPOLagrangian:
         beta = tc.kickstart_coef * max(0.0, 1.0 - frac)
         adv3 = torch.as_tensor(np.stack(buf.adv), dtype=torch.float32)
         ret3 = torch.as_tensor(np.stack(buf.ret), dtype=torch.float32)
+        obs, crit, mask, act, old_lp, teacher, adv3, ret3 = (
+            x.to(tc.device) for x in (obs, crit, mask, act, old_lp, teacher, adv3, ret3))
         lb, lc = self.lam
         adv = (adv3[:, 0] - lb * adv3[:, 1] - lc * adv3[:, 2]) / (1.0 + lb + lc)
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
@@ -208,13 +226,13 @@ class MAPPOLagrangian:
         stats = {"policy_loss": 0.0, "value_loss": 0.0, "entropy": 0.0, "approx_kl": 0.0, "kickstart": 0.0}
         steps = 0
         for _ in range(tc.ppo_epochs):
-            for idx in torch.randperm(n).split(tc.minibatch):
+            for idx in torch.randperm(n).to(tc.device).split(tc.minibatch):
                 d = self.actor.dist(obs[idx], mask[idx])
                 lp = d.log_prob(act[idx])
                 ratio = torch.exp(lp - old_lp[idx])
                 pl = -torch.min(ratio * adv[idx], ratio.clamp(1 - tc.clip, 1 + tc.clip) * adv[idx]).mean()
                 ent = d.entropy().mean()
-                ks = -d.log_prob(teacher[idx]).mean() if beta > 0 else torch.zeros(())
+                ks = -d.log_prob(teacher[idx]).mean() if beta > 0 else torch.zeros((), device=tc.device)
                 self.opt_a.zero_grad()
                 (pl - tc.entropy_coef * ent + beta * ks).backward()
                 nn.utils.clip_grad_norm_(self.actor.parameters(), tc.max_grad_norm)
@@ -250,13 +268,25 @@ class MAPPOLagrangian:
 
     # --- loop ----------------------------------------------------------------------
     def train_iteration(self, it: int) -> dict:
-        buf, summaries = Buffer(), []
-        for e in range(self.tc.episodes_per_iter):
-            seed = self.tc.train_seed_offset + it * self.tc.episodes_per_iter + e
-            summaries.append(self.collect_episode(seed, buf))
+        buf = Buffer()
+        first = self.tc.train_seed_offset + it * self.tc.episodes_per_iter
+        seeds = range(first, first + self.tc.episodes_per_iter)
+        t0 = time.perf_counter()
+        if self.pool:
+            summaries = self.pool.collect(self.actor, self.critic, seeds, buf)
+        else:
+            threads = torch.get_num_threads()
+            torch.set_num_threads(1)               # as in the workers; also faster for tiny batches
+            try:
+                summaries = [self.collect_episode(s, buf) for s in seeds]
+            finally:
+                torch.set_num_threads(threads)
+        self.episodes_done += len(summaries)
+        t1 = time.perf_counter()
         self.iteration = it
         stats = self.update(buf)
         self.dual_update(summaries)
+        t2 = time.perf_counter()
         mean = lambda k: float(np.mean([s[k] for s in summaries if s[k] is not None])) \
             if any(s[k] is not None for s in summaries) else float("nan")
         return stats | {
@@ -267,10 +297,16 @@ class MAPPOLagrangian:
             "confirm_latency_s": mean("mean_time_to_confirm_s"),
             "crit_verified_aoi_s": mean("critical_verified_aoi_s"),
             "lambda_bat": float(self.lam[0]), "lambda_cmp": float(self.lam[1]),
+            "collect_s": round(t1 - t0, 3), "update_s": round(t2 - t1, 3),
         }
 
+    def close(self) -> None:
+        if self.pool:
+            self.pool.close()
+
     def save(self, path: str) -> None:
-        torch.save({"actor": self.actor.state_dict(), "critic": self.critic.state_dict(),
+        cpu = lambda net: {k: v.cpu() for k, v in net.state_dict().items()}
+        torch.save({"actor": cpu(self.actor), "critic": cpu(self.critic),
                     "lambda": self.lam, "episodes": self.episodes_done,
                     "obs_dim": self.in_dim, "n_actions": self.env.n_actions,
                     "hidden": self.tc.hidden, "advice": self.tc.advice}, path)
