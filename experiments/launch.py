@@ -3,6 +3,8 @@
 Usage (repo root):
     python -m experiments.launch runs/check --methods hybrid --seeds 0-4 --iterations 240
     python -m experiments.launch runs/main --methods hybrid,mappo --seeds 0-4 --iterations 12500
+    python -m experiments.launch runs/sweep --seeds 0-2 --variant cap30:lambda_max=30 --variant slow:eta_bat=0.5,kp_bat=2
+        (each variant = the method with other TrainConfig values, in <out>/<method>-<variant>_s<seed>)
 Same command again: finished runs are skipped, interrupted ones continue.
 To keep it running after logging out: nohup python -m experiments.launch ... > launch.log 2>&1 &
 
@@ -32,11 +34,13 @@ def parse_seeds(text: str) -> list[int]:
     return out
 
 
-def command(a: argparse.Namespace, method: str, seed: int) -> tuple[Path, list[str]]:
-    run = Path(a.out) / f"{method}_s{seed}"
+def command(a: argparse.Namespace, method: str, seed: int, variant: str = "") -> tuple[Path, list[str]]:
+    """variant: 'name:field=value,field=value', or '' for the method as it is."""
+    label, _, changes = variant.partition(":")
+    run = Path(a.out) / f"{method}{'-' + label if label else ''}_s{seed}"
     cmd = [sys.executable, "-m", "experiments.train", str(a.iterations), str(a.episodes), str(run), str(seed),
            "bat,cmp", METHODS[method], str(a.workers), a.device]
-    for pair in a.set:
+    for pair in a.set + [c for c in changes.split(",") if c]:
         cmd += ["--set", pair]
     return run, cmd + (["--resume"] if (run / "config.json").exists() else [])
 
@@ -72,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, default=5, help="episode workers per run")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--set", action="append", default=[], metavar="FIELD=VALUE")
+    ap.add_argument("--variant", action="append", default=[], metavar="NAME:FIELD=VALUE,...")
     a = ap.parse_args(argv)
     methods = a.methods.split(",")
     if unknown := set(methods) - set(METHODS):
@@ -81,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         if signal.getsignal(sig) != signal.SIG_IGN:           # nohup ignores SIGHUP: leave that alone
             signal.signal(sig, lambda *_: sys.exit(1))
     # seed by seed, so that every method has some finished runs early
-    queue = [command(a, m, s) for s in parse_seeds(a.seeds) for m in methods]
+    queue = [command(a, m, s, v) for s in parse_seeds(a.seeds) for m in methods for v in a.variant or [""]]
     running: dict[subprocess.Popen, Path] = {}
     failed, t0 = [], time.time()
     say = lambda text: print(f"[{time.time() - t0:7.0f}s] {text}", flush=True)

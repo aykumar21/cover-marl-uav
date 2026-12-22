@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,8 +11,8 @@ import torch
 from cover.mappo_lagrangian import MAPPOLagrangian, TrainConfig
 from envs.ceps.config import CEPSConfig
 from experiments import train as T
-from experiments.compare import find_runs, paired
-from experiments.launch import main as launch, parse_seeds
+from experiments.compare import FIRST_SEED, find_runs, paired
+from experiments.launch import command, main as launch, parse_seeds
 
 CFG = CEPSConfig(randomize_detection=True)
 TC = TrainConfig(iterations=4, episodes_per_iter=1, advice=True, kickstart_coef=1.0)
@@ -71,6 +72,19 @@ def test_launcher_runs_skips_and_reports_failure(tmp_path):
     assert launch(args) == 0
     assert (tmp_path / "hybrid_s0" / "actor.pt").stat().st_mtime_ns == before
     assert launch(args + ["--methods", "mappo", "--set", "nonsense=1"]) == 1
+
+
+def test_variants_get_their_own_folder_and_settings(tmp_path):
+    a = SimpleNamespace(out=tmp_path, iterations=1, episodes=1, workers=0, device="cpu", set=["hidden=64"])
+    run, cmd = command(a, "hybrid", 2, "fast:eta_bat=5,lambda_max=30")
+    assert run.name == "hybrid-fast_s2"
+    assert cmd[-6:] == ["--set", "hidden=64", "--set", "eta_bat=5", "--set", "lambda_max=30"]
+    assert command(a, "hybrid", 2)[0].name == "hybrid_s2"
+
+
+def test_validation_test_and_training_seeds_are_apart():
+    first = sorted([*FIRST_SEED.values(), TrainConfig.train_seed_offset])
+    assert first[0] == FIRST_SEED["test"] and min(b - a for a, b in zip(first, first[1:])) >= 10_000
 
 
 def test_seed_ranges():
