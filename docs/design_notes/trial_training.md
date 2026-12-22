@@ -259,3 +259,34 @@ Training uses environment seeds 0–1919 and evaluation 1000–1029, so the eval
 
 ## Caveats
 As for trial 6: one training seed, ~2 % of a full run, placeholder detection curves, CIs over evaluation episodes only, several metrics compared without correction.
+
+
+---
+
+# Trial 8: hybrid with 5 training seeds, first held-out evaluation (12 min)
+
+Same settings as trials 6 and 7, training seeds 0–4, run with `experiments.launch` at commit `14032f0`. Training episodes no longer overlap the evaluation ones. 100 held-out episodes per policy (1000–1099), sampled policy, `experiments.compare`: IQM [95 % CI over training seeds and episodes], differences paired by episode.
+
+| | SSP | Hybrid | Hybrid − SSP | per training seed |
+|---|---|---|---|---|
+| confirmed rate | 0.44 [0.40, 0.48] | **0.56** [0.52, 0.60] | +0.12 [+0.07, +0.17] | 0.52 0.61 0.55 0.55 0.57 |
+| missed-event rate | 0.32 [0.24, 0.37] | **0.17** [0.11, 0.23] | −0.15 [−0.22, −0.06] | 0.20 0.10 0.24 0.16 0.15 |
+| screened AoI (s) | 202 [194, 212] | **156** [143, 165] | −46 [−62, −35] | 161 132 168 157 158 |
+| critical verified AoI (s) | 531 [529, 533] | 527 [520, 532] | −4 [−12, +1] | 525 534 530 514 528 |
+| confirmation latency (s) | **59** [48, 72] | 80 [73, 87] | +21 [+7, +33] | 77 83 75 85 79 |
+| team energy (kJ) | **253** [252, 255] | 270 [266, 275] | +16 [+12, +21] | 271 263 268 278 272 |
+| return (threat 0.5) | −596 [−616, −578] | **−566** [−583, −550] | +30 [+11, +50] | −573 −555 −574 −565 −563 |
+| L1 duty, mean (budget 0.05) | 0.03 | 0.05 | | 0.05 0.04 0.04 **0.07** 0.05 |
+| forced returns / episode, **mean** | **0.00** | 0.38 | | 0.30 0.31 0.41 0.39 0.49 |
+| episodes with a forced return | **0 %** | 35 % | | 29 % 29 % 38 % 36 % 45 % |
+
+## Reading
+- **The gain on detection holds up:** all 5 training runs beat SSP on confirmations, missed events, screened AoI and return, and the intervals exclude zero.
+- **The battery constraint is not met.** About a third of the episodes contain a forced return, in every run; SSP has none. The hybrid is therefore not yet a fair win: part of its gain may come from flying closer to the battery limit. One run (seed 3) also exceeds the L1 budget.
+- **IQM hid this.** It drops the highest quarter of episodes, so rare violations vanish. Constraint metrics should be read as means; the "0.00 forced returns" of trials 6 and 7 are IQMs and do not show that the constraint was met.
+- In training, forced returns rise after the teacher fades (0.02 → 0.27) while λ_bat climbs to 7.5–10 without stopping them.
+- Return peaks around iterations 120–150 (−577) and is lower at the end (−597).
+- Worse than SSP on latency (+21 s, partly because it confirms more events) and energy (+6 %). Critical verified AoI shows no clear difference.
+
+## Caveats
+~2 % of a full run; placeholder detection curves; 5 training seeds, so the intervals are probably somewhat too narrow; several metrics compared without correction.
