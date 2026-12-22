@@ -290,3 +290,37 @@ Same settings as trials 6 and 7, training seeds 0–4, run with `experiments.lau
 
 ## Caveats
 ~2 % of a full run; placeholder detection curves; 5 training seeds, so the intervals are probably somewhat too narrow; several metrics compared without correction.
+
+
+---
+
+# Trial 9: battery penalty sweep (Task 9d, 15 runs, 35 min)
+
+Hybrid, 240 × 8 episodes, training seeds 0–2 per setting. `fast` = the battery multiplier reacts 5× faster (`eta_bat` 5, `kp_bat` 25). The number is its cap (`lambda_max`). `fade` = share of training over which the teacher fades (`kickstart_frac`, otherwise 0.5). `current` reuses trial 8, seeds 0–2.
+
+Why the cap could matter: a forced return costs λ × 0.1, so 1.0 at λ = 10, about as much as one ordinary decision (0.3–2.5).
+
+Rule fixed before the results: mean forced returns closest to 0 with mean L1 duty within 0.05, then best detection. **100 validation episodes (50,000+)**, not the test episodes.
+
+| | mean forced returns | episodes with one | mean L1 duty | confirmed rate | missed rate | return |
+|---|---|---|---|---|---|---|
+| SSP | 0.000 | 0 % | 0.029 | 0.42 | 0.36 | −604 |
+| current | 0.433 | 37 % | 0.044 | 0.59 | 0.18 | −571 |
+| fast10 | 0.217 | 20 % | 0.048 | 0.56 | 0.16 | −577 |
+| **fast30** | **0.003** | **0.3 %** | **0.046** | 0.51 [0.45, 0.59] | 0.18 [0.13, 0.25] | −582 |
+| fast100 | 0.037 | 4 % | 0.053 | 0.54 | 0.18 | −578 |
+| fast100-fade25 | 0.060 | 6 % | 0.055 | 0.59 | 0.17 | −562 |
+| fast100-fade75 | 0.167 | 14 % | 0.045 | 0.54 | 0.17 | −579 |
+
+(means for the constraints, IQM for the rest)
+
+## Reading
+- **fast30 is chosen by the rule:** one forced return in 300 episodes, L1 duty within budget.
+- Both changes are needed: the faster penalty with the old cap (fast10) only halves the forced returns.
+- **The constraint costs some detection:** confirmed rate 0.59 → 0.51, lower in all 3 training seeds. Missed events do not change (0.18). Against SSP the gain on confirmations remains, +0.10 [+0.02, +0.19]; on return it is no longer clear, +22 [−5, +49].
+- **fast30 and fast100 are not separated.** For seeds 1 and 2 the multiplier stayed below 30, so the runs are identical; the whole difference between them is seed 0.
+- A longer teacher (fade75) violates the constraint more; a shorter one (fade25) gives the best return but is slightly over both constraints.
+- In training λ_bat was still rising at the end (fast30: 24 on average) and already reached the cap of 30 in seed 0, so full-length runs may be limited by the cap again. Watch this.
+
+## Caveats
+3 training seeds; six settings compared, so the winner's numbers are probably a little optimistic. It needs a run with 5 seeds on the test episodes. Defaults in `TrainConfig` are not changed yet. Otherwise as for trial 8.

@@ -16,7 +16,7 @@ Research code for **CoVeR**: cooperative coverage–verification scheduling for 
 - `cover/`: `mappo_lagrangian.py` (shared masked actor, centralised critic with reward + 2 cost heads, semi-MDP GAE, PPO, PID Lagrangian, kickstarting), `advice.py` (SSP as teacher), `parallel.py` (worker processes for episode collection).
 - `experiments/`: `train.py`, `launch.py` (several seeds/methods), `compare.py` (methods vs SSP), `evaluate.py`, `reward_check.py`, `plot_training.py`, `visualize_episode.py`, `random_rollout.py`.
 - `perception/`, `px4_bridge/`, `models/`: imported from earlier projects (see `PROVENANCE.md`); used in Layer B (Gazebo/PX4/Jetson), not in training.
-- `docs/design_notes/`: one note per decision; `trial_training.md` has the trial history (trials 1–8).
+- `docs/design_notes/`: one note per decision; `trial_training.md` has the trial history (trials 1–9).
 
 ## Commands
 ```bash
@@ -36,7 +36,7 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 ## Current state (2026-12-21)
 - Environment, baselines, trainer and evaluation done; CPU trials 1–6 found and fixed five design bugs (see `trial_training.md`).
 - **Proposed main method = hybrid CoVeR** (trial 6; pending Ayush's confirmation, see Open decisions): beats SSP on confirmations (0.51 vs 0.42), missed events (0.16 vs 0.36) and screened AoI (140 vs 202 s); worse latency (71 vs 56 s) and +7 % energy. One seed, ~2 % of a full run, placeholder detection curves: evidence, not a thesis result.
-- **Trial 8 (hybrid, 5 training seeds, 100 held-out episodes; replaces trials 6–7 as evidence):** beats SSP in all 5 runs on confirmations (0.56 vs 0.44), missed events (0.17 vs 0.32) and screened AoI (156 vs 202 s); worse latency (80 vs 59 s) and energy (+6 %). **Battery constraint not met:** forced returns in 35 % of episodes (SSP 0 %). Fix this before long runs.
+- **Trial 8 (hybrid, 5 training seeds, 100 held-out episodes; replaces trials 6–7 as evidence):** beats SSP in all 5 runs on confirmations (0.56 vs 0.44), missed events (0.17 vs 0.32) and screened AoI (156 vs 202 s); worse latency (80 vs 59 s) and energy (+6 %). **Battery constraint not met:** forced returns in 35 % of episodes (SSP 0 %). Trial 9 sweep: `eta_bat=5,kp_bat=25,lambda_max=30` brings this to 0.3 % on validation episodes, at some cost in confirmations; proposed, defaults not changed, still to confirm with 5 seeds on the test episodes.
 - Read constraint metrics (forced returns, L1 duty) as means: IQM hides rare violations.
 - **Seeds:** training env seeds start at 1,000,000 and evaluation at 1000. Trials with 240 × 8 episodes (incl. 5–7) trained on seeds 0–1919, which include the evaluation seeds, so their evaluations are not held out.
 - Decided: suspect class is people only (`threat_model.md`); training in the fast 2-D simulator (Layer A), Gazebo only for testing a trained policy (Layer B).
@@ -49,7 +49,7 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 
 ## Next (Task 9: server training)
 - Done: parallel collection (9a, `parallel_training.md`); launcher, exact resume, saved settings, comparison over training seeds (9b, `running_experiments.md`).
-- Sweep first: battery multiplier cap / battery cost scale (λ_bat saturates at 10 in trials 5–6), kickstart fade length.
+- Done: battery penalty sweep (9d, trial 9). Choose settings on validation episodes (`compare ... validation`), report on test episodes.
 - Latency metric that also charges missed events (fairer than the mean over confirmed events).
 - Compare under equal budget: SSP, pure MAPPO-L, hybrid, hybrid without kickstarting.
 
