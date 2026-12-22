@@ -16,7 +16,7 @@ Research code for **CoVeR**: cooperative coverage–verification scheduling for 
 - `cover/`: `mappo_lagrangian.py` (shared masked actor, centralised critic with reward + 2 cost heads, semi-MDP GAE, PPO, PID Lagrangian, kickstarting), `advice.py` (SSP as teacher), `parallel.py` (worker processes for episode collection).
 - `experiments/`: `train.py`, `evaluate.py`, `reward_check.py`, `plot_training.py`, `visualize_episode.py`, `random_rollout.py`.
 - `perception/`, `px4_bridge/`, `models/`: imported from earlier projects (see `PROVENANCE.md`); used in Layer B (Gazebo/PX4/Jetson), not in training.
-- `docs/design_notes/`: one note per decision; `trial_training.md` has the CPU trial history (trials 1–6).
+- `docs/design_notes/`: one note per decision; `trial_training.md` has the trial history (trials 1–7).
 
 ## Commands
 ```bash
@@ -34,6 +34,8 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 ## Current state (2026-12-21)
 - Environment, baselines, trainer and evaluation done; CPU trials 1–6 found and fixed five design bugs (see `trial_training.md`).
 - **Proposed main method = hybrid CoVeR** (trial 6; pending Ayush's confirmation, see Open decisions): beats SSP on confirmations (0.51 vs 0.42), missed events (0.16 vs 0.36) and screened AoI (140 vs 202 s) within both constraints; worse latency (71 vs 56 s) and +7 % energy. One seed, ~2 % of a full run, placeholder detection curves: evidence, not a thesis result.
+- **Trial 7 (repeat of trial 6 with different randomness) was weaker:** clear gain over SSP only on screened AoI (154 vs 202 s); confirmed 0.46, missed 0.22 (CIs overlap SSP's); latency 87 s. Several training seeds are needed before claiming a gain.
+- **Known issue, not fixed:** training env seeds (0–1919 in the trials) include the evaluation seeds 1000–1029, so those evaluations are not held out.
 - Decided: suspect class is people only (`threat_model.md`); training in the fast 2-D simulator (Layer A), Gazebo only for testing a trained policy (Layer B).
 
 ## Open decisions: ask Ayush, don't assume

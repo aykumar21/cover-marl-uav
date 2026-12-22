@@ -217,3 +217,45 @@ Three phases: (1) the policy becomes a near-copy of SSP (entropy → ~0, 99 % ag
 
 ## Caveats
 One training seed; ~2 % of a normal run; placeholder detection curves; CIs are over evaluation episodes, not training seeds; several metrics compared without multiple-comparison correction. This is evidence that the hybrid is worth carrying to the server as a method, not a thesis result.
+
+
+---
+
+# Trial 7: trial 6 repeated on the server with the parallel trainer (5 min)
+
+Same settings, training seed and budget as trial 6 (240 × 8 episodes). Intended differences: actions are sampled from per-episode random streams, and the update runs on the GPU (Task 9a, `parallel_training.md`). So this is a repeat of trial 6 with different randomness, not a new method.
+
+![trial 7](../trial7_training_curves.png)
+
+| iterations | β | agree with SSP | confirmed | forced | return | λ_bat |
+|---|---|---|---|---|---|---|
+| 0–30 | 0.88 | 0.59 | 0.43 | 0.15 | −635 | 1.4 |
+| 60–90 | 0.38 | 0.98 | 0.46 | 0.01 | −613 | 1.9 |
+| 120–150 | 0 | 0.63 | 0.57 | 0.20 | −590 | 3.3 |
+| 210–240 | 0 | 0.55 | 0.54 | 0.21 | −629 | 8.6 |
+
+## Evaluation (30 seeds, IQM [95 % bootstrap CI], sampled policy)
+| | SSP | T6 | **T7** |
+|---|---|---|---|
+| confirmed rate | 0.42 [0.34, 0.50] | 0.51 [0.44, 0.57] | 0.46 [0.36, 0.56] |
+| missed-event rate | 0.36 [0.25, 0.44] | 0.16 [0.05, 0.30] | 0.22 [0.12, 0.35] |
+| screened AoI (s) | 202 [187, 220] | 140 [134, 148] | **154** [144, 165] |
+| critical verified AoI (s) | **531** [528, 534] | 525 [519, 531] | 537 [533, 541] |
+| confirmation latency (s) | **56** [42, 76] | 71 [59, 89] | 87 [74, 104] |
+| L1 duty (budget 0.05) | 0.03 | 0.05 | 0.04 |
+| forced returns / episode | 0 | 0.00 | 0.00 |
+| team energy (kJ) | **254** [250, 257] | 271 | 261 [257, 264] |
+| return (threat 0.5) | −621 [−670, −580] | −555 [−592, −523] | −606 [−640, −565] |
+
+## Reading
+- **Weaker than trial 6.** Only the screened-AoI gain over SSP (−24 %) is clear. Missed events look better but the CIs overlap; confirmations and return show no clear difference. Latency (+56 %), critical verified AoI and energy (+3 %) are worse than SSP.
+- The training pattern of trial 6 repeats (copy SSP, then move away from it), but the return does not keep improving: −590 just after the teacher is off, −629 at the end.
+- Two runs with the same settings differ by as much as the claimed gain on confirmations. The size of the gain needs several training seeds; trial 6 should not be quoted alone.
+- Battery: forced returns stay near 0.2 in training after the teacher fades and λ_bat climbs to 9.6, close to its cap of 10.
+- SSP's scores are identical to the trial 6 table, so Task 9a did not change the simulator or the metrics.
+
+## The evaluation seeds were also training seeds (trials with 240 × 8 episodes, including 5, 6 and 7)
+Training uses environment seeds 0–1919 and evaluation 1000–1029, so the evaluation episodes above are **not held out**, although earlier sections call them so. Each was seen once in training (with randomised detection parameters), so the effect is probably small, but it has not been measured. Not fixed yet; proposed: start training seeds at 1,000,000. SSP does not learn and is not affected.
+
+## Caveats
+As for trial 6: one training seed, ~2 % of a full run, placeholder detection curves, CIs over evaluation episodes only, several metrics compared without correction.
