@@ -35,7 +35,7 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 - Environment, baselines, trainer and evaluation done; CPU trials 1–6 found and fixed five design bugs (see `trial_training.md`).
 - **Proposed main method = hybrid CoVeR** (trial 6; pending Ayush's confirmation, see Open decisions): beats SSP on confirmations (0.51 vs 0.42), missed events (0.16 vs 0.36) and screened AoI (140 vs 202 s) within both constraints; worse latency (71 vs 56 s) and +7 % energy. One seed, ~2 % of a full run, placeholder detection curves: evidence, not a thesis result.
 - **Trial 7 (repeat of trial 6 with different randomness) was weaker:** clear gain over SSP only on screened AoI (154 vs 202 s); confirmed 0.46, missed 0.22 (CIs overlap SSP's); latency 87 s. Several training seeds are needed before claiming a gain.
-- **Known issue, not fixed:** training env seeds (0–1919 in the trials) include the evaluation seeds 1000–1029, so those evaluations are not held out.
+- **Seeds:** training env seeds start at 1,000,000 and evaluation at 1000. Trials with 240 × 8 episodes (incl. 5–7) trained on seeds 0–1919, which include the evaluation seeds, so their evaluations are not held out.
 - Decided: suspect class is people only (`threat_model.md`); training in the fast 2-D simulator (Layer A), Gazebo only for testing a trained policy (Layer B).
 
 ## Open decisions: ask Ayush, don't assume

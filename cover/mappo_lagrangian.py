@@ -59,7 +59,7 @@ class TrainConfig:
     kickstart_coef: float = 0.0        # hybrid B: initial weight of -log pi(a_SSP | o)
     kickstart_frac: float = 0.5        # ... fading linearly to 0 over this share of iterations
     seed: int = 0
-    train_seed_offset: int = 0         # env seeds 0.. for training; evaluation uses 1000+
+    train_seed_offset: int = 1_000_000 # env seeds 1,000,000.. for training; evaluation uses 1000+ (held out)
     log_every: int = 1
     workers: int = 0                   # processes collecting episodes; 0 = in this process
     device: str = "cpu"                # where the PPO update runs; "cuda" needs workers > 0

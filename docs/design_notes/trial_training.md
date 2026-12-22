@@ -255,7 +255,7 @@ Same settings, training seed and budget as trial 6 (240 × 8 episodes). Intended
 - SSP's scores are identical to the trial 6 table, so Task 9a did not change the simulator or the metrics.
 
 ## The evaluation seeds were also training seeds (trials with 240 × 8 episodes, including 5, 6 and 7)
-Training uses environment seeds 0–1919 and evaluation 1000–1029, so the evaluation episodes above are **not held out**, although earlier sections call them so. Each was seen once in training (with randomised detection parameters), so the effect is probably small, but it has not been measured. Not fixed yet; proposed: start training seeds at 1,000,000. SSP does not learn and is not affected.
+Training uses environment seeds 0–1919 and evaluation 1000–1029, so the evaluation episodes above are **not held out**, although earlier sections call them so. Each was seen once in training (with randomised detection parameters), so the effect is probably small, but it has not been measured. Fixed after trial 7: training seeds now start at 1,000,000 (`train_seed_offset`), so later runs are evaluated on held-out seeds. Trials 1–7 were not rerun. SSP does not learn and is not affected.
 
 ## Caveats
 As for trial 6: one training seed, ~2 % of a full run, placeholder detection curves, CIs over evaluation episodes only, several metrics compared without correction.

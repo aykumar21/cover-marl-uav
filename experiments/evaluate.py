@@ -101,6 +101,9 @@ def iqm(x: np.ndarray) -> float:
     return float(x[lo:hi].mean()) if hi > lo else float(x.mean())
 
 
+EVAL_SEED_START = 1000      # held out: training uses TrainConfig.train_seed_offset (1,000,000) and up
+
+
 def bootstrap_ci(x, stat=iqm, reps: int = 2000, seed: int = 0) -> tuple[float, float]:
     x = np.asarray(x, dtype=float)
     rng = np.random.default_rng(seed)
@@ -134,7 +137,7 @@ def evaluate(method: str, seeds: int, cfg: CEPSConfig | None = None, out_dir: st
         path, _, mode = method.partition(":")
         method = f"{Path(path).parent.name}_{Path(path).stem}_{mode or 'greedy'}"
     t0 = time.perf_counter()
-    episodes = [run_episode(env, policy, 1000 + s) for s in range(seeds)]     # held-out seeds
+    episodes = [run_episode(env, policy, EVAL_SEED_START + s) for s in range(seeds)]     # held-out seeds
     agg = {"method": method, "episodes": seeds, "wall_s": round(time.perf_counter() - t0, 1)}
     for key, _, _ in METRICS:
         vals = np.array([e[key] for e in episodes if e[key] is not None], dtype=float)
