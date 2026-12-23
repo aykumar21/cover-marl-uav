@@ -324,3 +324,35 @@ Rule fixed before the results: mean forced returns closest to 0 with mean L1 dut
 
 ## Caveats
 3 training seeds; six settings compared, so the winner's numbers are probably a little optimistic. It needs a run with 5 seeds on the test episodes. Defaults in `TrainConfig` are not changed yet. Otherwise as for trial 8.
+
+
+---
+
+# Trial 10: fast30 with 5 training seeds on the test episodes
+
+Trial 9's chosen setting (`eta_bat=5,kp_bat=25,lambda_max=30`), otherwise as trial 8. Seeds 0–2 are the trial 9 runs, seeds 3–4 are new. The same 100 test episodes as trial 8 (1000–1099).
+
+| | SSP | Trial 8 (old penalty) | **fast30** | fast30 − SSP | fast30 per training seed |
+|---|---|---|---|---|---|
+| episodes with a forced return | 0 % | 35 % | **0.4 %** (2 of 500) | | 1 0 1 0 0 % |
+| L1 duty, mean (budget 0.05) | 0.029 | 0.051 | 0.047 | | 0.048 0.049 0.039 **0.051** 0.047 |
+| confirmed rate | 0.44 | 0.56 | 0.51 [0.45, 0.57] | +0.06 [−0.01, +0.14] | 0.49 0.61 0.52 0.46 0.45 |
+| missed-event rate | 0.32 | 0.17 | 0.23 [0.16, 0.31] | −0.09 [−0.17, +0.02] | 0.26 0.17 0.15 0.25 0.33 |
+| screened AoI (s) | 202 | 156 | **162** [148, 178] | −41 [−57, −23] | 165 149 142 174 187 |
+| critical verified AoI (s) | 531 | 527 | 532 [529, 536] | +1 [−3, +5] | 532 532 538 529 530 |
+| confirmation latency (s) | **59** | 80 | 77 [69, 86] | +18 [+4, +32] | 90 79 78 72 68 |
+| team energy (kJ) | **253** | 270 | 263 [260, 265] | +9 [+7, +11] | 264 263 259 263 264 |
+| return (threat 0.5) | −596 | −566 | −591 [−619, −562] | +5 [−25, +38] | −618 −551 −575 −600 −614 |
+
+(means for the constraints, IQM for the rest)
+
+## Reading
+- **The battery fix is confirmed.** Forced returns fall from 35 % to 0.4 % of episodes. Mean L1 duty is within budget, although seed 3 is marginally over (0.051).
+- **The detection gain over SSP is not confirmed.** Confirmed and missed rates lean the right way, but both intervals include zero. Only screened AoI is clearly better.
+- **The two new seeds alone** show almost no gain: confirmed +0.01 [−0.05, +0.08], missed −0.02 [−0.12, +0.08]; screened AoI −21 [−35, −9]. Seeds 0–2, which were used to choose the setting, give +0.10 and −0.13. Two seeds are too few to say whether that is selection or ordinary seed variation.
+- **Meeting the constraint costs confirmations:** fast30 − trial 8 = −0.06 [−0.11, −0.00], paired by episode. Part of trial 8's gain therefore probably depended on violating the battery constraint.
+- Latency and energy remain worse than SSP.
+- λ_bat was still rising at the end in most runs (20–30) and sat at the cap in seed 0.
+
+## Caveats
+As for trials 8 and 9. The policy trains without the teacher for only 120 iterations, so this does not show what a longer run would reach. Defaults in `TrainConfig` are not changed.
