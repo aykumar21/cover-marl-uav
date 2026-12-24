@@ -32,5 +32,6 @@ Real PX4 flight controller, generic quadcopter physics, no wind, one flight per 
 - **Descent:** PX4 allows 1.5 m/s by default, we assume 3.0. It can be raised to 3.0, and then descents match. This is a decision about the real drone.
 - **Landing takes about 3× as long.** PX4 slows down near the ground. `swap_s` (120 s, TBD) may hide part of this, but the energy model and the reserve rule's return estimate use the 20 s. The 1.3 safety margin may therefore be too small.
 - STAY, hovering and climbing match within about 10 %.
+- **Repeat at normal speed** (Layer A limits): route 220 s (×1.56) and 42.7 kJ (×1.50), MOVE 11.8 s (near 7.5), landing 59 s. The 4× speed did not distort the result; single parts vary by up to about 4 s between flights.
 
 These numbers must be confirmed in Gazebo, and later for the real airframe, before they replace the `# TBD` values.
