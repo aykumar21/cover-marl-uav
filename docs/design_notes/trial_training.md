@@ -390,3 +390,24 @@ As for trials 8 and 9. The policy trains without the teacher for only 120 iterat
 Flight model of `flight_model.md` (1.5 m/s descent), `bat_budget = 0.01`, `eta_bat=5,kp_bat=25,lambda_max=30`, 240 × 8 episodes, training seeds 0–4. 300 validation episodes (50,000+).
 
 **Rule fixed before the results:** forced returns in at most 1 % of episodes, mean L1 duty at most 0.05, and confirmed and missed rates both clearly better than SSP (95 % intervals excluding 0).
+
+| | SSP | Hybrid | Hybrid − SSP | per training seed |
+|---|---|---|---|---|
+| episodes with a forced return | **0 %** | **11.6 %** | | 6 9 5 0 **38** % |
+| L1 duty, mean (budget 0.05) | 0.035 | 0.041 | | 0.041 0.039 **0.059** 0.035 0.033 |
+| confirmed rate | 0.40 [0.37, 0.43] | 0.41 [0.37, 0.46] | +0.01 [−0.04, +0.06] | 0.36 0.46 0.45 0.35 0.43 |
+| missed-event rate | 0.38 [0.36, 0.42] | 0.31 [0.25, 0.38] | −0.07 [−0.14, +0.00] | 0.35 0.24 0.29 0.42 0.27 |
+| screened AoI (s) | 219 [213, 225] | **170** [159, 181] | −48 [−61, −37] | 186 151 178 176 164 |
+| critical verified AoI (s) | 534 | 535 | +2 [−4, +6] | 533 538 525 539 539 |
+| confirmation latency (s) | **70** [65, 75] | 101 [95, 108] | +31 [+23, +39] | 93 107 97 109 100 |
+| team energy (kJ) | 276 | 277 | +1 [−2, +5] | 278 275 284 273 277 |
+| return (threat 0.5) | −645 | −644 | +1 [−20, +22] | −655 −634 −620 −669 −642 |
+
+## Reading
+- **It fails the rule:** too many forced returns, and no clear gain on confirmed or missed events. Mean L1 duty passes (seed 2 is over).
+- **Only screened AoI is clearly better than SSP;** latency is clearly worse.
+- λ_bat reached its cap of 30 in all 5 seeds around iterations 150–180 and stayed there, without stopping the forced returns (0.02–0.2 per episode in the last 40 iterations).
+- **The forced returns are refusals, not bad luck** (150 episodes per seed, 116 forced returns): RETURN_HOME had been offered before every one of them, at 3 or more decisions in a row in 112 cases. Seed 4 alone caused 79. So the action mask gives enough warning; the policy does not learn from the penalty reliably.
+
+## Possible next step (changes the method, needs Ayush's agreement)
+Last-chance mask: when the energy margin falls below a small value, RETURN_HOME is the only allowed action. SSP already has such a rule (`should_return`). The policy still decides whether to go earlier. Hypothesis to test: with λ_bat no longer at its cap, the reward counts for more in the update and detection improves. Price: the battery limit is then kept by a rule, not learned.
