@@ -356,3 +356,28 @@ Trial 9's chosen setting (`eta_bat=5,kp_bat=25,lambda_max=30`), otherwise as tri
 
 ## Caveats
 As for trials 8 and 9. The policy trains without the teacher for only 120 iterations, so this does not show what a longer run would reach. Defaults in `TrainConfig` are not changed.
+
+
+---
+
+# Trial 11: 1 % battery allowance (short check, 5 seeds)
+
+`bat_budget = 0.01` and a capped integral (`battery_budget.md`), otherwise as trial 10. **300 validation episodes** (50,000+), so the numbers differ from trial 10's test table.
+
+| | SSP | fast30 (trial 10 runs) | **fast30 + 1 % allowance** | − SSP |
+|---|---|---|---|---|
+| episodes with a forced return | 0 % | 0.5 % | **3.6 %** (11, 0, 25, 18, 0 of 300) | |
+| L1 duty, mean (budget 0.05) | 0.030 | 0.048 | 0.047 | |
+| confirmed rate | 0.45 | 0.52 | 0.57 [0.54, 0.60] | +0.12 [+0.08, +0.16] |
+| missed-event rate | 0.32 | 0.20 | 0.16 [0.11, 0.20] | −0.16 [−0.22, −0.11] |
+| screened AoI (s) | 204 | 160 | 144 [135, 153] | −59 [−70, −50] |
+| confirmation latency (s) | **54** | 79 | 81 [77, 86] | +27 [+20, +33] |
+| team energy (kJ) | **255** | 264 | 266 [263, 269] | +11 [+8, +14] |
+| return | −615 | −590 | −574 [−591, −559] | +40 [+21, +60] |
+
+## Reading
+- **It fails the rule fixed beforehand** (at most 1 % of episodes): 3.6 %, from 3 of the 5 seeds. L1 duty is within budget.
+- λ_bat did not settle: still rising at the end in most seeds, at the cap in seed 1.
+- Detection is clearly better than SSP here, but with the battery limit exceeded this is not a fair win.
+- fast30 itself is clearly better than SSP on these 300 episodes (confirmed +0.07 [+0.02, +0.12], missed −0.12 [−0.18, −0.06]) while meeting 1 %. The 100 test episodes of trial 10 were inconclusive. Seeds 0–2 were chosen on the first 100 of these validation episodes, so this is slightly optimistic.
+- Whether the allowance itself caused the violations is open: fast30's own snapshots violated in 9–11 % of episodes at iterations 125 and 175, so the value at the last iteration is partly luck.

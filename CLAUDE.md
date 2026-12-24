@@ -15,8 +15,9 @@ Research code for **CoVeR**: cooperative coverage–verification scheduling for 
 - `baselines/`: rule baselines (lawnmower, auction, auction+SSP) on the same actions and observations.
 - `cover/`: `mappo_lagrangian.py` (shared masked actor, centralised critic with reward + 2 cost heads, semi-MDP GAE, PPO, PID Lagrangian, kickstarting), `advice.py` (SSP as teacher), `parallel.py` (worker processes for episode collection).
 - `experiments/`: `train.py`, `launch.py` (several seeds/methods), `compare.py` (methods vs SSP), `evaluate.py`, `reward_check.py`, `plot_training.py`, `visualize_episode.py`, `random_rollout.py`.
-- `perception/`, `px4_bridge/`, `models/`: imported from earlier projects (see `PROVENANCE.md`); used in Layer B (Gazebo/PX4/Jetson), not in training.
-- `docs/design_notes/`: one note per decision; `trial_training.md` has the trial history (trials 1–10).
+- `px4_bridge/flight_check.py`: one-drone timing and energy check of the macro-actions in PX4 (`layer_b_flight_check.md`).
+- `perception/`, the rest of `px4_bridge/`, `models/`: imported from earlier projects (see `PROVENANCE.md`); used in Layer B (Gazebo/PX4/Jetson), not in training.
+- `docs/design_notes/`: one note per decision; `trial_training.md` has the trial history (trials 1–11).
 
 ## Commands
 ```bash
@@ -29,15 +30,18 @@ python -m experiments.launch runs/<name> --methods hybrid,mappo --seeds 0-4 --it
 python -m experiments.compare runs/<name> 100               # methods vs SSP over training seeds, held-out episodes
 python -m experiments.evaluate auction_ssp,runs/<name>/actor.pt:sample 30
 python -m experiments.reward_check 20                       # reward must rank SSP above screen-only
+python -m px4_bridge.flight_check                            # macro-action times in PX4 vs Layer A (PX4 SITL must be running)
 python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat0.5
 ```
 `runs/` and `results/` are git-ignored.
 
-## Current state (2026-12-23)
+## Current state (2026-12-24)
 - Environment, baselines, trainer and evaluation done; CPU trials 1–6 found and fixed five design bugs (see `trial_training.md`).
 - **Proposed main method = hybrid CoVeR** (trial 6; pending Ayush's confirmation, see Open decisions): beats SSP on confirmations (0.51 vs 0.42), missed events (0.16 vs 0.36) and screened AoI (140 vs 202 s); worse latency (71 vs 56 s) and +7 % energy. One seed, ~2 % of a full run, placeholder detection curves: evidence, not a thesis result.
 - **Trial 8 (hybrid, old battery penalty, 5 training seeds, 100 held-out episodes):** beats SSP in all 5 runs on confirmations (0.56 vs 0.44), missed events (0.17 vs 0.32) and screened AoI (156 vs 202 s); worse latency (80 vs 59 s) and energy (+6 %). **Battery constraint not met:** forced returns in 35 % of episodes (SSP 0 %). Trial 9 sweep: `eta_bat=5,kp_bat=25,lambda_max=30` brings this to 0.3 % on validation episodes, at some cost in confirmations; defaults not changed.
 - **Trial 10 (that setting, 5 seeds, test episodes; the current evidence):** battery constraint met (forced returns in 0.4 % of episodes), but the detection gain over SSP is no longer clear: confirmations 0.51 vs 0.44 (+0.06 [−0.01, +0.14]), missed 0.23 vs 0.32 (−0.09 [−0.17, +0.02]). Only screened AoI is clearly better (162 vs 202 s); latency and energy are worse. Trial 8's gain probably depended partly on violating the constraint.
+- **Trial 11 (1 % battery allowance, 5 seeds, 300 validation episodes):** forced returns in 3.6 % of episodes, so it fails its 1 % rule; detection clearly better than SSP. λ_bat has not settled.
+- **Flight check (PX4 v1.16.2, built-in simulator, not Gazebo yet):** Layer A is too optimistic: a 50 m MOVE takes 7–13 s instead of 5, landing 55–60 s instead of 20, and PX4 descends at 1.5 m/s by default instead of 3. Confirm in Gazebo, then correct Layer A before long training.
 - Read constraint metrics (forced returns, L1 duty) as means: IQM hides rare violations.
 - **Seeds:** training env seeds start at 1,000,000 and evaluation at 1000. Trials with 240 × 8 episodes (incl. 5–7) trained on seeds 0–1919, which include the evaluation seeds, so their evaluations are not held out.
 - Decided: suspect class is people only (`threat_model.md`); training in the fast 2-D simulator (Layer A), Gazebo only for testing a trained policy (Layer B).
@@ -51,6 +55,7 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 ## Next (Task 9: server training)
 - Done: parallel collection (9a, `parallel_training.md`); launcher, exact resume, saved settings, comparison over training seeds (9b, `running_experiments.md`).
 - Done: battery penalty sweep and its confirmation (9d, trials 9–10). Choose settings on validation episodes (`compare ... validation`), report on test episodes.
+- Gazebo flight check on Ayush's PC (`docs/setup/gazebo_flight_check.md`), then agree on corrected flight times in Layer A and retrain.
 - Latency metric that also charges missed events (fairer than the mean over confirmed events).
 - Compare under equal budget: SSP, pure MAPPO-L, hybrid, hybrid without kickstarting.
 
