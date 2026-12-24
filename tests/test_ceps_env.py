@@ -187,3 +187,26 @@ def test_pid_lagrangian_responds_without_windup():
     under = [{"forced_returns": 0, "l1_duty": 0.0}]
     algo.dual_update(under)
     assert algo.lam[1] < 0.2                     # and backs off at once when under budget
+
+
+def test_battery_multiplier_can_fall_and_does_not_wind_up():
+    from cover.mappo_lagrangian import MAPPOLagrangian, TrainConfig
+    algo = MAPPOLagrangian(tc=TrainConfig(cost_ema=0.0, eta_bat=5.0, kp_bat=25.0, lambda_max=30.0))
+    bad, good = [{"forced_returns": 3, "l1_duty": 0.0}], [{"forced_returns": 0, "l1_duty": 0.0}]
+    for _ in range(50):
+        algo.dual_update(bad)
+    assert algo.lam[0] == 30.0 and algo._integral[0] == 30.0      # not 250 behind a cap of 30
+    seen = []
+    for _ in range(100):
+        algo.dual_update(good)
+        seen.append(algo.lam[0])
+    assert all(b < a for a, b in zip(seen, seen[1:]))             # with a budget of 0 it would stay
+    assert abs((seen[0] - seen[-1]) - 99 * 5.0 * 0.01 / 3) < 1e-6
+
+
+def test_battery_multiplier_is_steady_exactly_at_the_budget():
+    from cover.mappo_lagrangian import MAPPOLagrangian, TrainConfig
+    algo = MAPPOLagrangian(tc=TrainConfig(cost_ema=0.0))
+    algo._integral[0] = 7.0
+    algo.dual_update([{"forced_returns": algo.cfg.bat_budget, "l1_duty": 0.0}])
+    assert abs(algo.lam[0] - 7.0) < 1e-9

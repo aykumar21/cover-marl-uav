@@ -45,7 +45,7 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 ## Open decisions: ask Ayush, don't assume
 1. **Main method:** hybrid CoVeR (SSP advice + kickstarting) as the thesis method, with pure MAPPO-L and SSP as comparisons and hybrid-without-kickstarting as an ablation. Proposed after trial 6, not yet confirmed.
 2. **Headline metrics:** confirmation latency + missed-event rate + critical-zone verified AoI, with site-wide verified AoI secondary (it saturates near the 600 s cap; `baselines.md`). Proposed, not yet confirmed.
-3. **Proposal text out of date** (the PDF/LaTeX live outside this repo and are updated in the claude.ai chat): battery constraint is now "reserve-rule interventions (forced returns)" with a RETURN_HOME action; reward has a focused verified term and a threat-exposure term; actions now include INSPECT and RETURN_HOME (14); hybrid method if decision 1 is confirmed.
+3. **Proposal text out of date** (the PDF/LaTeX live outside this repo and are updated in the claude.ai chat): battery constraint is now "reserve-rule interventions (forced returns), at most 0.01 per team episode" (`battery_budget.md`) with a RETURN_HOME action; reward has a focused verified term and a threat-exposure term; actions now include INSPECT and RETURN_HOME (14); hybrid method if decision 1 is confirmed.
 4. **Placeholder values** (`# TBD` in `config.py`): detection curves, false-alarm rate, Jetson power and the compute budget wait for Phase 1 measurements (L0 ResNet-18 still needs a dataset and training; L1 YOLO11s exists). No thesis results from placeholder-trained policies.
 
 ## Next (Task 9: server training)

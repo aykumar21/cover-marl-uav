@@ -11,7 +11,7 @@ r_t = − Σ_c w_c [β·Ãˢ_c + (1−β)(1 + κ·α_c)·Ãᵛ_c] / Σ_c w_c  + 
 ## Constraints (MAPPO-Lagrangian)
 | Cost | Per UAV | Constraint |
 |---|---|---|
-| g_bat | 1 each time the reserve rule takes over (forced return: the policy did not choose RETURN_HOME in time) | E[g_bat] ≤ 0 |
+| g_bat | 1 each time the reserve rule takes over (forced return: the policy did not choose RETURN_HOME in time) | E[g_bat] ≤ 0.01 per team episode (`bat_budget`; was 0 until trial 10, see `battery_budget.md`) |
 | g_cmp | 1 per second L1 runs, i.e. airborne at h ≤ h_v = 25 m | E[g_cmp] ≤ b_cmp = 0.05 (placeholder) |
 
 Why these definitions (first version had both constraints inactive):

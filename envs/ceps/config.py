@@ -68,6 +68,8 @@ class CEPSConfig:
     cmp_budget: float = 0.05            # TBD(Phase 1): b_cmp, allowed share of time running L1
                                         #   (L1 runs whenever h <= h_v); placeholder until the
                                         #   Jetson's power/thermal limit is measured
+    bat_budget: float = 0.01            # TBD: b_bat, allowed forced returns per team episode (~1 % of
+                                        #   episodes). At 0 the multiplier could only rise (trial 10)
     gamma: float = 0.995                # TBD: per-second discount (~200 s horizon)
     redundant_window_s: float = 60.0    # a look at a cell verified less than this ago is redundant
     random_start: bool = True
@@ -149,6 +151,8 @@ class CEPSConfig:
             raise ValueError("need 0 < return_band <= 1")
         if not 0.0 < self.gamma <= 1.0 or not 0.0 <= self.cmp_budget <= 1.0:
             raise ValueError("need gamma in (0, 1] and cmp_budget in [0, 1]")
+        if self.bat_budget < 0.0:
+            raise ValueError("bat_budget must be >= 0")
         if self.threat_weight < 0.0:
             raise ValueError("threat_weight must be >= 0")
         if not 0.0 <= self.verified_quiet_weight <= 1.0:

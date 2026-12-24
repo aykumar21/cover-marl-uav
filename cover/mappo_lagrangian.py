@@ -8,10 +8,10 @@ Pieces (proposal Sec. 5, "constrained Dec-POMDP, MAPPO-Lagrangian, CTDE"):
                     A_k = delta_k + gamma^tau_k * lam * A_{k+1}, per agent sequence
   PPO     clipped surrogate on A = (A_r - l_bat A_bat - l_cmp A_cmp) / (1 + l_bat + l_cmp)
   dual    PID Lagrangian (Stooke, Achiam & Abbeel, ICML 2020), per constraint j:
-              e = J_j - d_j on an EMA of J_j;  I <- max(0, I + Ki e);
+              e = J_j - d_j on an EMA of J_j;  I <- clip(I + Ki e, 0, l_max);
               l_j = clip(Kp e + I + Kd max(0, dJ_ema), 0, l_max)
           Ki alone is plain dual ascent (trials 1-3: oscillated); Kp damps it. With
-          J_bat = forced returns per UAV per episode (d = 0) and
+          J_bat = forced returns per UAV per episode (d = bat_budget / UAVs) and
           J_cmp = L1 duty per UAV (d = cmp_budget)
 Episodes end at the 600 s time limit (truncation), so the last value is bootstrapped.
 """
@@ -256,11 +256,11 @@ class MAPPOLagrangian:
                       np.mean([s["l1_duty"] for s in summaries])])
         prev = self._j_ema
         self._j_ema = j if prev is None else tc.cost_ema * prev + (1 - tc.cost_ema) * j
-        err = self._j_ema - np.array([0.0, cfg.cmp_budget])
+        err = self._j_ema - np.array([cfg.bat_budget / self.env.n_agents, cfg.cmp_budget])
         d = np.zeros(2) if prev is None else np.maximum(0.0, self._j_ema - prev)
         ki, kp, kd = (np.array([tc.eta_bat, tc.eta_cmp]), np.array([tc.kp_bat, tc.kp_cmp]),
                       np.array([tc.kd_bat, tc.kd_cmp]))
-        self._integral = np.maximum(0.0, self._integral + ki * err)
+        self._integral = np.clip(self._integral + ki * err, 0.0, tc.lambda_max)   # capped: no wind-up
         lam = np.clip(kp * err + self._integral + kd * d, 0.0, tc.lambda_max)
         active = tc.constraints.split(",")
         for k, name in enumerate(("bat", "cmp")):
