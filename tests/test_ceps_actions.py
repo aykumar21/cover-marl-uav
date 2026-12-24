@@ -66,9 +66,9 @@ def test_verify_slots_follow_distance():
 def test_move_and_stay_durations():
     uav = UAV.from_config("u", CFG, x=200.0, y=200.0)
     apply_action(uav, MOVE["E"], _belief(), SITE, CFG)
-    assert _run(uav, _belief()) == 5 and abs(uav.x - 250.0) < 1e-6
+    assert _run(uav, _belief()) == 8 and abs(uav.x - 250.0) < 1e-6      # 7.4 s, in 1 s ticks
     apply_action(uav, MOVE["NE"], _belief(), SITE, CFG)
-    assert _run(uav, _belief()) == 8                            # 70.7 m diagonal
+    assert _run(uav, _belief()) in (9, 10)                      # 70.7 m diagonal
     apply_action(uav, STAY, _belief(), SITE, CFG)
     assert _run(uav, _belief()) == int(CFG.macro_min_s) and uav.h == 60.0
 
@@ -152,4 +152,4 @@ def test_inspect_refreshes_verified_age_in_place():
         valid += l1_valid(uav.h, uav.speed, uav.dwell, CFG)
         t += 1
     assert valid >= 3 and (uav.x, uav.y, uav.h) == (145.0, 205.0, 60.0)
-    assert 30 <= t <= 35                                          # ~13 s down, 6 s hover, ~13 s up
+    assert 44 <= t <= 49                                          # ~27 s down, 6 s hover, ~13 s up

@@ -107,9 +107,9 @@ class CEPSConfig:
     # --- energy (Zeng 2019 rotary-wing model; see docs/design_notes/energy.md)
     cruise_speed_mps: float = 10.0      # near the minimum-power speed of the model (~10-11 m/s)
     climb_speed_mps: float = 3.0        # TBD(Phase 1, Gazebo): vertical speed
-    flight_model: str = "instant"       # "instant": starts and stops at once, descends at climb speed;
+    flight_model: str = "px4"           # "instant" (until trial 11): starts and stops at once, descends at climb speed;
                                         #   "px4": the values below (docs/design_notes/flight_model.md)
-    descend_speed_mps: float = 1.5      # TBD(Gazebo): PX4 default MPC_Z_VEL_MAX_DN
+    descend_speed_mps: float = 1.5      # chosen 2026-12-24 (downwash); PX4 default MPC_Z_VEL_MAX_DN
     accel_mps2: float = 3.0             # TBD(Gazebo): fits PX4 SIH flights (= PX4's MPC_ACC_HOR)
     pos_gain: float = 0.95              # 1/s, PX4 default MPC_XY_P: speed <= gain x distance left
     arrive_m: float = 2.0               # waypoint reached within this distance, still moving

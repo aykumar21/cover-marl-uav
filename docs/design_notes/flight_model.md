@@ -1,6 +1,6 @@
 # Flight model: PX4-like motion in Layer A
 
-Code: `envs/ceps/uav.py` (`_move_px4`), `envs/ceps/energy.py` (landing and return estimate), `flight_model` in `config.py`. **Off by default until Ayush approves the descent speed.** Long training is on hold until then (Ayush, 2026-12-24).
+Code: `envs/ceps/uav.py` (`_move_px4`), `envs/ceps/energy.py` (landing and return estimate), `flight_model` in `config.py`. **Default since 2026-12-24, with 1.5 m/s descent (approved by Ayush).** `flight_model="instant"` gives the old motion.
 
 **Problem:** Layer A's UAV starts, stops and lands at full speed (`layer_b_flight_check.md`).
 
@@ -33,11 +33,17 @@ Not modelled: touchdown detection (8–10 s after 2 m height) and motor start-up
 
 SSP still beats screen-only clearly in return under all three. The old policies keep their screening gain over SSP but no clear detection gain, and must be retrained. Differences of a few hundredths are within noise.
 
-## Open: descent speed
-- **1.5 m/s (recommended):** PX4's default. Fast vertical descent can put a multirotor into its own downwash (vortex ring state); 3 m/s is about 0.7× the hover induced velocity of our power model (4.03 m/s), close to that region, 1.5 m/s is about 0.4×.
-- **3.0 m/s:** looks are 13 s shorter, but it needs a changed PX4 limit and a flight test on the real drone.
+## Descent speed: 1.5 m/s
+- **1.5 m/s (chosen):** PX4's default. Fast vertical descent can put a multirotor into its own downwash (vortex ring state); 3 m/s is about 0.7× the hover induced velocity of our power model (4.03 m/s), close to that region, 1.5 m/s is about 0.4×.
+- **3.0 m/s (not taken):** looks are 13 s shorter, but it needs a changed PX4 limit and a flight test on the real drone.
 
 ## Alternatives not taken
 - A fixed extra time per leg: misses turns, chained blocks and the speed used by the energy model.
 - Lower cruise speed: wrong for long legs.
 - Training in Gazebo: far too slow.
+
+## Consequences
+- **All results before this (trials 1–11) used the old motion** and are not comparable with new ones.
+- A close look now needs 11 s of L1 instead of 9.3 (the rule used a fixed 10). SSP's refresh period is computed from this (220 s instead of 200 s), so the SSP numbers differ slightly from the table above, which used 200 s.
+- SSP over 200 validation episodes (50,400+): L1 duty 0.0365 on average (budget 0.05), above 0.05 in 13.5 % of single episodes. The constraint is on the average.
+- `reward_check` (20 episodes, SSP with the 200 s refresh): SSP still ranks above screen-only (+256 at threat weight 0.5).

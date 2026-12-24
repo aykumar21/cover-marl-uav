@@ -42,7 +42,7 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 - **Trial 10 (that setting, 5 seeds, test episodes; the current evidence):** battery constraint met (forced returns in 0.4 % of episodes), but the detection gain over SSP is no longer clear: confirmations 0.51 vs 0.44 (+0.06 [−0.01, +0.14]), missed 0.23 vs 0.32 (−0.09 [−0.17, +0.02]). Only screened AoI is clearly better (162 vs 202 s); latency and energy are worse. Trial 8's gain probably depended partly on violating the constraint.
 - **Trial 11 (1 % battery allowance, 5 seeds, 300 validation episodes):** forced returns in 3.6 % of episodes, so it fails its 1 % rule; detection clearly better than SSP. λ_bat has not settled.
 - **Flight check (PX4 v1.16.2, built-in simulator, not Gazebo yet):** Layer A is too optimistic: a 50 m MOVE takes 7–13 s instead of 5, landing 55–60 s instead of 20, and PX4 descends at 1.5 m/s by default instead of 3. Confirm in Gazebo.
-- **Long training is on hold** (Ayush, 2026-12-24) until Layer A flies realistically. `flight_model="px4"` (`flight_model.md`) reproduces PX4 within 8 %; still off by default, waiting for the descent speed (1.5 recommended, or 3.0). All results so far used the instant model and must be repeated.
+- **Flight model (since 2026-12-24):** Layer A flies like PX4 (`flight_model.md`, within 8 % on moves and descents, 1.5 m/s descent, chosen by Ayush). **Trials 1–11 used the old instant motion** and must not be compared with later ones. The longer training stays on hold until the short check (trial 12) passes.
 - Read constraint metrics (forced returns, L1 duty) as means: IQM hides rare violations.
 - **Seeds:** training env seeds start at 1,000,000 and evaluation at 1000. Trials with 240 × 8 episodes (incl. 5–7) trained on seeds 0–1919, which include the evaluation seeds, so their evaluations are not held out.
 - Decided: suspect class is people only (`threat_model.md`); training in the fast 2-D simulator (Layer A), Gazebo only for testing a trained policy (Layer B).
@@ -52,7 +52,6 @@ python -m experiments.plot_training runs/<name>/log.jsonl docs/<name>.png threat
 2. **Headline metrics:** confirmation latency + missed-event rate + critical-zone verified AoI, with site-wide verified AoI secondary (it saturates near the 600 s cap; `baselines.md`). Proposed, not yet confirmed.
 3. **Proposal text out of date** (the PDF/LaTeX live outside this repo and are updated in the claude.ai chat): battery constraint is now "reserve-rule interventions (forced returns), at most 0.01 per team episode" (`battery_budget.md`) with a RETURN_HOME action; reward has a focused verified term and a threat-exposure term; actions now include INSPECT and RETURN_HOME (14); hybrid method if decision 1 is confirmed.
 4. **Placeholder values** (`# TBD` in `config.py`): detection curves, false-alarm rate, Jetson power and the compute budget wait for Phase 1 measurements (L0 ResNet-18 still needs a dataset and training; L1 YOLO11s exists). No thesis results from placeholder-trained policies.
-5. **Descent speed** 1.5 or 3.0 m/s (`flight_model.md`), then switch `flight_model` to "px4" by default.
 
 ## Next (Task 9: server training)
 - Done: parallel collection (9a, `parallel_training.md`); launcher, exact resume, saved settings, comparison over training seeds (9b, `running_experiments.md`).

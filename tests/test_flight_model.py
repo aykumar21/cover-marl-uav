@@ -77,6 +77,7 @@ def test_a_look_still_gives_valid_frames_and_nobody_runs_empty():
     assert capacity_j(PX4) == capacity_j(CEPSConfig())
 
 
-def test_the_default_is_unchanged():
-    uav = at(cfg=CEPSConfig())
+def test_px4_is_the_default_and_the_old_model_still_works():
+    assert CEPSConfig().flight_model == "px4" and CEPSConfig().descend_speed_mps == 1.5
+    uav = at(cfg=CEPSConfig(flight_model="instant"))
     assert uav.flight is None and fly(uav, (50, 0, 60, 0), dt=1.0) == 5.0

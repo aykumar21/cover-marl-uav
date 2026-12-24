@@ -28,7 +28,14 @@ from envs.ceps.actions import STAY, inspect_action, return_action, verify_action
 from .common import (Policy, alarm_slot_won, block_centres, block_value, move_toward, should_return,
                      teammates)
 
-LOOK_L1_S = 10.0             # L1 seconds per close look (h <= 25 m part of a VERIFY/INSPECT)
+
+
+def look_l1_s(cfg) -> float:
+    """L1 seconds of one close look: the part of a VERIFY/INSPECT flown at or below h_v."""
+    down = cfg.climb_speed_mps if cfg.flight_model == "instant" else cfg.descend_speed_mps
+    low = cfg.h_v_m - cfg.verify_altitude_m
+    return low / down + cfg.verify_hover_s + low / cfg.climb_speed_mps
+
 
 
 class LawnmowerAlwaysL1(Policy):
@@ -114,7 +121,7 @@ class AuctionSSP(AuctionAlwaysL1):
         super().reset(env)
         cfg = env.cfg
         # SSP duty bound 1/K <= budget, here: refresh looks use at most half the L1 budget
-        self.t_ref = LOOK_L1_S / (0.5 * cfg.cmp_budget)
+        self.t_ref = look_l1_s(cfg) / (0.5 * cfg.cmp_budget)
 
     def gate(self, i, uav, belief, mask, env) -> int | None:
         """Stateless: the refresh timer reads the UAV's true last L1 time, so the same

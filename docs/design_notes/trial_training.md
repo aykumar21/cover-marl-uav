@@ -381,3 +381,12 @@ As for trials 8 and 9. The policy trains without the teacher for only 120 iterat
 - Detection is clearly better than SSP here, but with the battery limit exceeded this is not a fair win.
 - fast30 itself is clearly better than SSP on these 300 episodes (confirmed +0.07 [+0.02, +0.12], missed −0.12 [−0.18, −0.06]) while meeting 1 %. The 100 test episodes of trial 10 were inconclusive. Seeds 0–2 were chosen on the first 100 of these validation episodes, so this is slightly optimistic.
 - Whether the allowance itself caused the violations is open: fast30's own snapshots violated in 9–11 % of episodes at iterations 125 and 175, so the value at the last iteration is partly luck.
+
+
+---
+
+# Trial 12: first training with the PX4-like flight model (short check, 5 seeds)
+
+Flight model of `flight_model.md` (1.5 m/s descent), `bat_budget = 0.01`, `eta_bat=5,kp_bat=25,lambda_max=30`, 240 × 8 episodes, training seeds 0–4. 300 validation episodes (50,000+).
+
+**Rule fixed before the results:** forced returns in at most 1 % of episodes, mean L1 duty at most 0.05, and confirmed and missed rates both clearly better than SSP (95 % intervals excluding 0).

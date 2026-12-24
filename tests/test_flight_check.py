@@ -52,7 +52,7 @@ def test_route_is_what_the_policy_actions_plan():
 
 
 def test_a_drone_that_flies_like_layer_a_matches_it():
-    cfg = CEPSConfig()
+    cfg = CEPSConfig(flight_model="instant")          # the fake drone starts and stops at once
     parts = route(cfg)
     sim, flown = layer_a(parts, cfg), fly(FakeDrone(), parts, cfg)
     for a, b in zip(sim, flown):
