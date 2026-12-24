@@ -62,6 +62,38 @@ def capacity_j(cfg: CEPSConfig, p: RotorcraftParams = ZENG2019) -> float:
     return (propulsion_power_w(0.0, 0.0, p) + cfg.compute_l0_w) * cfg.battery_endurance_hover_s
 
 
+def descent_rate(h_m: float, landing: bool, cfg: CEPSConfig) -> float:
+    """px4 flight model: vertical speed downwards; landing slows down near the ground."""
+    hi, lo = cfg.land_slow_m
+    if not landing or h_m >= hi:
+        return cfg.descend_speed_mps
+    f = max(0.0, (h_m - lo) / (hi - lo))
+    return min(cfg.descend_speed_mps, cfg.land_speed_mps + f * (cfg.descend_speed_mps - cfg.land_speed_mps))
+
+
+def landing_s(h_m: float, cfg: CEPSConfig) -> float:
+    """Time to descend from h_m and land."""
+    if cfg.flight_model == "instant":
+        return h_m / cfg.climb_speed_mps
+    hi, lo = cfg.land_slow_m
+    v, vl = cfg.descend_speed_mps, min(cfg.land_speed_mps, cfg.descend_speed_mps)
+    slow = min(max(h_m, 0.0), hi) - lo                        # part flown in the slowing band
+    band = 0.0
+    if slow > 0:
+        k = (v - vl) / (hi - lo)
+        band = np.log((vl + k * slow) / vl) / k if k > 1e-9 else slow / vl
+    return float(max(h_m - hi, 0.0) / v + band + min(h_m, lo) / vl)
+
+
+def start_stop_s(cfg: CEPSConfig) -> float:
+    """px4 flight model: extra time of one leg for speeding up and braking (0 if instant)."""
+    if cfg.flight_model == "instant":
+        return 0.0
+    v, brake = cfg.cruise_speed_mps, cfg.cruise_speed_mps / cfg.pos_gain
+    stop = max(cfg.arrive_m, 1e-3)
+    return float(v / (2 * cfg.accel_mps2) + max(0.0, np.log(brake / stop) / cfg.pos_gain - brake / v))
+
+
 def return_energy_j(dist_m: float, h_m: float, cfg: CEPSConfig, p: RotorcraftParams = ZENG2019) -> float:
     """Estimated energy to get home like the return plan does: climb to the
     transit altitude if below it, cruise home, then descend and land (hover power)."""
@@ -69,7 +101,7 @@ def return_energy_j(dist_m: float, h_m: float, cfg: CEPSConfig, p: RotorcraftPar
     climb_s = (transit - h_m) / cfg.climb_speed_mps
     climb = climb_s * (propulsion_power_w(0.0, cfg.climb_speed_mps, p) + cfg.compute_l0_w)
     cruise = dist_m / cfg.cruise_speed_mps * (propulsion_power_w(cfg.cruise_speed_mps, 0.0, p) + cfg.compute_l0_w)
-    descend = transit / cfg.climb_speed_mps * (propulsion_power_w(0.0, 0.0, p) + cfg.compute_l0_w)
+    descend = (landing_s(transit, cfg) + start_stop_s(cfg)) * (propulsion_power_w(0.0, 0.0, p) + cfg.compute_l0_w)
     return climb + cruise + descend
 
 

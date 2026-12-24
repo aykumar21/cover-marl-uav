@@ -107,6 +107,14 @@ class CEPSConfig:
     # --- energy (Zeng 2019 rotary-wing model; see docs/design_notes/energy.md)
     cruise_speed_mps: float = 10.0      # near the minimum-power speed of the model (~10-11 m/s)
     climb_speed_mps: float = 3.0        # TBD(Phase 1, Gazebo): vertical speed
+    flight_model: str = "instant"       # "instant": starts and stops at once, descends at climb speed;
+                                        #   "px4": the values below (docs/design_notes/flight_model.md)
+    descend_speed_mps: float = 1.5      # TBD(Gazebo): PX4 default MPC_Z_VEL_MAX_DN
+    accel_mps2: float = 3.0             # TBD(Gazebo): fits PX4 SIH flights (= PX4's MPC_ACC_HOR)
+    pos_gain: float = 0.95              # 1/s, PX4 default MPC_XY_P: speed <= gain x distance left
+    arrive_m: float = 2.0               # waypoint reached within this distance, still moving
+    land_speed_mps: float = 0.7         # PX4 default MPC_LAND_SPEED, below land_slow_m[1];
+    land_slow_m: tuple = (10.0, 5.0)    #   slows down linearly between these heights
     compute_l0_w: float = 10.0          # TBD: Jetson running L0 (proposal: 7-25 W envelope)
     compute_l1_w: float = 20.0          # TBD: Jetson running L1 (YOLO11s at 1280)
     battery_endurance_hover_s: float = 1500.0   # capacity = 25 min of hovering with L0 running
@@ -139,6 +147,10 @@ class CEPSConfig:
             raise ValueError("need 0 <= reserve_frac < init_soc_min <= init_soc_max <= 1")
         if self.return_margin < 1.0 or self.cruise_speed_mps <= 0 or self.climb_speed_mps <= 0:
             raise ValueError("return_margin must be >= 1 and speeds positive")
+        if self.flight_model not in ("instant", "px4"):
+            raise ValueError("flight_model must be 'instant' or 'px4'")
+        if min(self.descend_speed_mps, self.accel_mps2, self.pos_gain, self.land_speed_mps) <= 0 or self.arrive_m < 0:
+            raise ValueError("flight model values must be positive")
         if self.obs_window_cells < 1 or self.obs_window_cells % 2 == 0:
             raise ValueError("obs_window_cells must be odd and positive")
         if self.grid_n % self.obs_coarse_blocks != 0:

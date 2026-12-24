@@ -136,7 +136,7 @@ def fly(vehicle, parts: list[Part], cfg: CEPSConfig) -> list[Result]:
 class PX4:
     """One PX4 SITL vehicle over MAVLink, flown with offboard position setpoints."""
 
-    LIMITS = ("MPC_XY_VEL_MAX", "MPC_Z_VEL_MAX_UP", "MPC_Z_VEL_MAX_DN")
+    LIMITS = ("MPC_XY_VEL_MAX", "MPC_Z_VEL_MAX_UP", "MPC_Z_VEL_MAX_DN", "MPC_Z_V_AUTO_DN")   # last: landing
     OFFBOARD = 6                                 # PX4 custom main mode
 
     def __init__(self, url: str = "udpin:0.0.0.0:14540"):
@@ -263,7 +263,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("results/flight_check.json"))
     a = ap.parse_args()
     cfg = CEPSConfig()
-    parts, limits = route(cfg), (cfg.cruise_speed_mps, cfg.climb_speed_mps, cfg.climb_speed_mps)
+    down = cfg.climb_speed_mps if cfg.flight_model == "instant" else cfg.descend_speed_mps
+    parts, limits = route(cfg), (cfg.cruise_speed_mps, cfg.climb_speed_mps, down, down)
     sim, drone = layer_a(parts, cfg), PX4(a.url)
     before = {n: drone.param(n) for n in PX4.LIMITS}
     if None in before.values():
