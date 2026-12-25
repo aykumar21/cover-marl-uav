@@ -25,7 +25,7 @@ File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 
 | # | Goal | Location |
 |---|---|---|
-| 1 | Measure L0/L1 detection probability vs altitude and speed, latency and power on Jetson Orin | `perception/`, `experiments/` |
+| 1 | Measure L0/L1 detection probability vs altitude and speed, latency and power on Jetson Orin | `perception/`, `experiments/` | 
 | 2 | CEPS: batched multi-UAV surveillance environment with two-tier (screened/verified) AoI and motion-coupled L1 | `envs/ceps/` |
 | 3 | CoVeR: MAPPO-Lagrangian policy with battery and compute constraints | `cover/` |
 | 4 | Baselines: lawnmower, auction allocation, auction + SSP, IPPO, single-tier MAPPO | `baselines/` |
