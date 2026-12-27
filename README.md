@@ -9,7 +9,7 @@ A team of energy-constrained UAVs learns **who should look closer, where, and wh
 
 ## Already done (imported from my prior work)
 
-| Component | Source | Location |
+| Component | Source | Location | 
 |---|---|---|
 | TensorRT runtime, tegrastats power sampling, latency profiling | SAR Drone ([Drone_LLM](https://github.com/aykumar21/Drone_LLM)) | `perception/edge_runtime/` |
 | Calibrated cascade gate (SSP) — the rule baseline for CoVeR | SAR Drone | `perception/edge_runtime/segment_policy.py` |
