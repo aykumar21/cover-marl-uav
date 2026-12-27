@@ -5,7 +5,7 @@ A team of energy-constrained UAVs learns **who should look closer, where, and wh
  
 ![CoVeR operating loop](docs/cover_overview.jpg)
 
-*CoVeR operating loop: L0 screening raises alarms, one UAV verifies with L1, and confirmed events become verified alerts.*
+*CoVeR operating loop: L0 screening raises alarms, one UAV verifies with L1, and confirmed events become verified alerts.* 
 
 ## Already done (imported from my prior work)
 
