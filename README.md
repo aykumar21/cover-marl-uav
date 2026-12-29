@@ -29,7 +29,7 @@ File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 | 2 | CEPS: batched multi-UAV surveillance environment with two-tier (screened/verified) AoI and motion-coupled L1 | `envs/ceps/` |
 | 3 | CoVeR: MAPPO-Lagrangian policy with battery and compute constraints | `cover/` | 
 | 4 | Baselines: lawnmower, auction allocation, auction + SSP, IPPO, single-tier MAPPO | `baselines/` |
-| 5 | PX4 multi-vehicle SITL (Gazebo Harmonic, ROS 2 Humble) with live Jetson HIL perception | `sim/`, `px4_bridge/` |
+| 5 | PX4 multi-vehicle SITL (Gazebo Harmonic, ROS 2 Humble) with live Jetson HIL perception | `sim/`, `px4_bridge/` | 
 | 6 | Geolocation error of confirmed events, L0 vs L1, against Gazebo ground truth | `perception/geolocate/`, `experiments/` |
 | 7 | Ablations, robustness (±20% Pd), scaling to 4–6 UAVs | `experiments/` |
 
