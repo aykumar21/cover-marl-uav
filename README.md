@@ -33,7 +33,7 @@ File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 | 6 | Geolocation error of confirmed events, L0 vs L1, against Gazebo ground truth | `perception/geolocate/`, `experiments/` |
 | 7 | Ablations, robustness (±20% Pd), scaling to 4–6 UAVs | `experiments/` |
  
-**Novelty:** two-tier AoI with alarm escalation (N1), motion-coupled verification (N2), hardware-measured perception costs closed through HIL (N3), and a learned team policy benchmarked against a calibrated rule cascade (N4). 
+**Novelty:** two-tier AoI with alarm escalation (N1), motion-coupled verification (N2), hardware-measured perception costs closed through HIL (N3), and a learned team policy benchmarked against a calibrated rule cascade (N4).  
 
 ## Development setup 
 
