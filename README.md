@@ -22,7 +22,7 @@ A team of energy-constrained UAVs learns **who should look closer, where, and wh
 File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 
 ## Target (to be built)
-
+ 
 | # | Goal | Location |
 |---|---|---|
 | 1 | Measure L0/L1 detection probability vs altitude and speed, latency and power on Jetson Orin | `perception/`, `experiments/` | 
