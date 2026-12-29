@@ -35,7 +35,7 @@ File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 
 **Novelty:** two-tier AoI with alarm escalation (N1), motion-coupled verification (N2), hardware-measured perception costs closed through HIL (N3), and a learned team policy benchmarked against a calibrated rule cascade (N4). 
 
-## Development setup
+## Development setup 
 
 ```bash
 # laptop / WSL (environment code, tests, baselines): CPU is enough
