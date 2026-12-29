@@ -46,7 +46,7 @@ pytest
 # GPU server (Layer A training)
 pip install -e ".[train,dev]"
 ```
-
+ 
 All facility, team, altitude, timing and objective parameters live in `envs/ceps/config.py` (`CEPSConfig`). Values marked `TBD(Phase 1)` are placeholders until measured. 
 
 ## Stack
