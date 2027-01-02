@@ -42,7 +42,7 @@ File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 python -m venv .venv && source .venv/bin/activate 
 pip install -e ".[dev]"
 pytest
-
+ 
 # GPU server (Layer A training)
 pip install -e ".[train,dev]"
 ```
