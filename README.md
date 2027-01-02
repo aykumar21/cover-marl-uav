@@ -38,8 +38,8 @@ File-level origins and source commits: [`PROVENANCE.md`](PROVENANCE.md).
 ## Development setup 
 
 ```bash
-# laptop / WSL (environment code, tests, baselines): CPU is enough
-python -m venv .venv && source .venv/bin/activate 
+# laptop / WSL (environment code, tests, baselines): CPU is enough 
+python -m venv .venv && source .venv/bin/activate   
 pip install -e ".[dev]"
 pytest
  
